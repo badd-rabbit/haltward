@@ -63,8 +63,13 @@ cargo build --release --workspace
 **6. Let it see your Downloads and Desktop.** macOS blocks this until you say yes:
 
 1. Open System Settings > Privacy & Security > Full Disk Access.
-2. Click **+**, press Command-Shift-G and paste `/Library/Application Support/Haltward/Haltward Guard.app`
-3. Switch on Haltward Guard.
+2. Run this to show Haltward Guard in Finder. You won't find it in Applications, because it isn't an app you open yourself.
+
+   ```bash
+   open -R "/Library/Application Support/Haltward/Haltward Guard.app"
+   ```
+
+3. Drag Haltward Guard from the Finder window into the list, and switch it on.
 
 **7. Check that it's working.**
 

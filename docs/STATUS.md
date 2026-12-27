@@ -13,7 +13,7 @@
 | [Background service](features/service.md) | Building: starts as root and watches commands. Stopping and quarantine are tested only without admin rights | macOS |
 | [Install and uninstall](features/service.md) | Done from the terminal. The "Uninstall Haltward" app is untried | macOS |
 | Notifications | Building: words reach the system tool safely. No real notification has been seen | |
-| [DNS guard](features/dns.md) | Building: finished and tested with pretend settings. Not yet run on real ones | macOS, test copy only |
+| [DNS guard](features/dns.md) | Done. On one Mac it took over the real settings, blocked the practice website, and uninstalling put them back. A crash was only tested with pretend settings | macOS |
 | [Threat list](THREAT-DATA.md) | Done. The first public list was built on GitHub on 2026-12-27 and opens with the built-in key | macOS |
 | [Quarantine](features/quarantine.md) | Done, without admin rights. Untried as root | macOS |
 | [Shell add-on](features/shell-addon.md) | Planned. Technique proven in zsh, bash and fish | |
@@ -29,7 +29,7 @@ The automatic tests pass on Windows, Linux and macOS on GitHub (first run 2026-1
 | 1 Risk checks | Done on macOS. [PowerShell waits for phase 7](decisions/0002-risk-checks.md) |
 | 2 Engine and terminal app | Done |
 | 3 Background service on macOS | Built and installed once. Folder access, notifications and the uninstaller app remain to be seen working |
-| 4 DNS guard and threat data | Built. The DNS guard needs a real install |
+| 4 DNS guard and threat data | Done |
 | 5 Interface | Next |
 | 6 Shell add-on | Planned |
 | 7 Windows and Linux | Planned |

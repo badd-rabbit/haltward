@@ -28,5 +28,6 @@
 - Hold to confirm prevents accidents. It is not a security control.
 - The service knows who is asking from the socket itself, never from the message. People see only their own events and files.
 - The window never runs as admin. The terminal app does only for `--install`, `--uninstall`, `quarantine restore` and `links`.
+- Installed programs are written as new files, never cloned, so they belong to the administrator. A service that runs as root must not be a file its user can change.
 - The watchdog is a second process, because a crashed service cannot clean up after itself.
 - A root service cannot show notifications, so a small notifier runs in each person's session and listens to the service.

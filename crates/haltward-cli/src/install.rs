@@ -67,7 +67,7 @@ impl Layout {
         write(&fresh.join("Contents/Info.plist"), &app_plist(SERVICE, "Haltward Guard", "haltwardd"), 0o644)?;
         for (from, name) in [(&guard, "haltwardd"), (&here, "haltward")] {
             let to = fresh.join("Contents/MacOS").join(name);
-            fs::copy(from, &to)?;
+            copy(from, &to)?;
             fs::set_permissions(&to, Permissions::from_mode(0o755))?;
         }
         // Everything still works without the list, just with fewer things to recognise.
@@ -75,7 +75,7 @@ impl Layout {
         if list.is_file() {
             folder(&fresh.join("Contents/Resources"))?;
             let to = fresh.join("Contents/Resources/threats.pack");
-            fs::copy(list, &to)?;
+            copy(&list, &to)?;
             fs::set_permissions(&to, Permissions::from_mode(0o644))?;
         } else {
             println!("The threat list is not included here. Haltward downloads it when it can.");
@@ -185,8 +185,9 @@ pub fn uninstall(choice: Option<Keep>) -> Result<u8, String> {
     let layout = Layout::new(Path::new("/"));
     let held = layout.quarantined();
     let keep = match choice {
+        // An empty quarantine is not worth leaving a folder behind for.
+        _ if held == 0 => Keep::Delete,
         Some(choice) => choice,
-        None if held == 0 => Keep::Delete,
         None => ask_about_quarantine(held),
     };
     // Stops here if the DNS settings cannot be restored, because removing Haltward would cut the connection.
@@ -296,6 +297,12 @@ fn run(program: &str, args: &[&str]) -> io::Result<()> {
 fn folder(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)?;
     fs::set_permissions(path, Permissions::from_mode(0o755))
+}
+
+/// Writes a new file, so it belongs to the administrator. `fs::copy` would keep the owner on macOS, and anyone
+/// able to change these programs could run anything as an administrator.
+fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    io::copy(&mut fs::File::open(from)?, &mut fs::File::create_new(to)?).map(drop)
 }
 
 fn write(path: &Path, text: &str, mode: u32) -> io::Result<()> {

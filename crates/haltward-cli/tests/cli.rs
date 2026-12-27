@@ -122,6 +122,11 @@ fn installing_lays_out_valid_files_and_uninstalling_removes_them() {
         std::fs::copy(env!("CARGO_BIN_EXE_haltward"), build.join(name)).unwrap();
     }
     std::fs::write(build.join("threats.pack"), "x").unwrap();
+    // Stands in for the owner, which only an administrator could check: both travel with a cloned file.
+    for name in ["haltward", "haltwardd", "threats.pack"] {
+        let mark = Command::new("/usr/bin/xattr").args(["-w", "org.haltward.test", "1"]).arg(build.join(name)).status();
+        assert!(mark.unwrap().success());
+    }
     let run = |args: &[&str]| {
         let output = Command::new(build.join("haltward")).args(args).arg("--stage").arg(&root).output().unwrap();
         assert!(output.status.success(), "{}", text(&output));
@@ -153,7 +158,12 @@ fn installing_lays_out_valid_files_and_uninstalling_removes_them() {
         works("/usr/bin/plutil", &["-lint"], &plist);
     }
     works("/usr/bin/codesign", &["--verify", "--strict"], &app);
-    assert!(app.join("Contents/Resources/threats.pack").exists());
+    for file in ["MacOS/haltward", "MacOS/haltwardd", "Resources/threats.pack"] {
+        let file = app.join("Contents").join(file);
+        assert!(file.exists());
+        let marks = Command::new("/usr/bin/xattr").arg(&file).output().unwrap();
+        assert!(!text(&marks).contains("org.haltward.test"), "{} is a clone, so it keeps its owner", file.display());
+    }
     works("/bin/sh", &["-n"], &uninstaller.join("Contents/MacOS/uninstall"));
     assert!(Command::new(&link).arg("--version").output().unwrap().status.success());
 

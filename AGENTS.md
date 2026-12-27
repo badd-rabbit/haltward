@@ -1,6 +1,6 @@
 # Haltward: start here
 
-**Purpose:** the entry point for any AI agent or person working on Haltward. **Status:** phases 0 to 4 built, the DNS guard not yet run on real settings, see [STATUS](docs/STATUS.md).
+**Purpose:** the entry point for any AI agent or person working on Haltward. **Status:** phases 0 to 4 built and installed on one Mac, see [STATUS](docs/STATUS.md).
 
 Haltward is a background guard for macOS, Windows and Linux. A Rust service detects malicious files, links and commands. A Tauri window shows what happened.
 

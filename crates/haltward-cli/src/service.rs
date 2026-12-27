@@ -47,7 +47,7 @@ pub fn status() -> Result<u8, String> {
     Ok(if all_on { 0 } else { 2 })
 }
 
-pub const PERMISSION: &str = "To let Haltward check Downloads and Desktop:\n  1. Open System Settings > Privacy & Security > Full Disk Access.\n  2. Click +, press Command-Shift-G and paste this path:\n     /Library/Application Support/Haltward/Haltward Guard.app\n  3. Turn on Haltward Guard. If asked, choose Quit & Reopen.";
+pub const PERMISSION: &str = "To let Haltward check Downloads and Desktop:\n  1. Open System Settings > Privacy & Security > Full Disk Access.\n  2. Run this to show Haltward Guard in Finder. It is not in Applications:\n     open -R \"/Library/Application Support/Haltward/Haltward Guard.app\"\n  3. Drag Haltward Guard from Finder into the list, and turn it on.";
 
 pub fn history() -> Result<u8, String> {
     if let Response::History(events) = ask(&Request::History { limit: 20 })? {

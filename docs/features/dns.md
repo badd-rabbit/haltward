@@ -1,6 +1,6 @@
 # DNS guard
 
-**Purpose:** block known bad websites for every app. **Status:** works in tests with pretend settings; not yet run on a real Mac's settings. **Related:** [status](../STATUS.md), [threat data](../THREAT-DATA.md), [service](service.md), [risk checks](../decisions/0002-risk-checks.md)
+**Purpose:** block known bad websites for every app. **Status:** works, including on one Mac's real settings. Crash recovery was only tested with pretend settings. **Related:** [status](../STATUS.md), [threat data](../THREAT-DATA.md), [service](service.md), [risk checks](../decisions/0002-risk-checks.md)
 
 **Code:** `crates/haltward-dns` (resolver, takeover), `crates/haltward-platform/src/dns.rs` (macOS settings), `crates/haltwardd/src/links.rs` (decisions). **Tests:** in each crate, and `crates/haltwardd/tests/service.rs`
 
