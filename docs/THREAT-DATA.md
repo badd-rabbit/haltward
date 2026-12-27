@@ -1,6 +1,6 @@
 # Threat data
 
-**Purpose:** where detection data comes from. **Status:** the builder and signed list work; daily publishing starts with the public repository. **Related:** [file scanning](features/files.md), [DNS guard](features/dns.md), [releasing](RELEASING.md)
+**Purpose:** where detection data comes from. **Status:** works. Rebuilt daily on GitHub. **Related:** [file scanning](features/files.md), [DNS guard](features/dns.md), [releasing](RELEASING.md)
 
 **Code:** `crates/haltward-pack` (format and builder), `crates/haltwardd/src/threats.rs` (loading and updating), `.github/workflows/threat-pack.yml` (daily job)
 

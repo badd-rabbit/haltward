@@ -14,12 +14,12 @@
 | [Install and uninstall](features/service.md) | Done from the terminal. The "Uninstall Haltward" app is untried | macOS |
 | Notifications | Building: words reach the system tool safely. No real notification has been seen | |
 | [DNS guard](features/dns.md) | Building: finished and tested with pretend settings. Not yet run on real ones | macOS, test copy only |
-| [Threat list](THREAT-DATA.md) | Building: made, signed, loaded and updated in tests. Daily publishing has not run | macOS |
+| [Threat list](THREAT-DATA.md) | Done. The first public list was built on GitHub on 2026-12-27 and opens with the built-in key | macOS |
 | [Quarantine](features/quarantine.md) | Done, without admin rights. Untried as root | macOS |
 | [Shell add-on](features/shell-addon.md) | Planned. Technique proven in zsh, bash and fish | |
 | [Window and tray](features/interface.md) | Planned | |
 
-Nothing has run on Windows or Linux yet. All code passes compiler and lint checks for Windows. For Linux only the process watcher was checked, before phase 3, because the scanner needs a Linux C compiler. CI is written for all three systems but has not run, because the repository is not on GitHub.
+The automatic tests pass on Windows, Linux and macOS on GitHub (first run 2026-12-27). They cover the parts that exist there: scanning, command checks and the preview. Nobody has tried Haltward by hand on Windows or Linux.
 
 ## Phases
 
@@ -29,7 +29,7 @@ Nothing has run on Windows or Linux yet. All code passes compiler and lint check
 | 1 Risk checks | Done on macOS. [PowerShell waits for phase 7](decisions/0002-risk-checks.md) |
 | 2 Engine and terminal app | Done |
 | 3 Background service on macOS | Built and installed once. Folder access, notifications and the uninstaller app remain to be seen working |
-| 4 DNS guard and threat data | Built. Needs a real install and the public repository |
+| 4 DNS guard and threat data | Built. The DNS guard needs a real install |
 | 5 Interface | Next |
 | 6 Shell add-on | Planned |
 | 7 Windows and Linux | Planned |

@@ -14,7 +14,7 @@ Losing the update key or the macOS certificate would break updates for everyone,
 
 ## Only the owner can do
 
-1. Create the GitHub repository.
+1. Create the GitHub repository. Done: [badd-rabbit/haltward](https://github.com/badd-rabbit/haltward).
 2. Apply to SignPath Foundation, with two-factor login.
 3. Keep a backup of the threat list signing key. It is in `~/Library/Application Support/Haltward Signing/threat-pack.key` on the owner's Mac and in the GitHub secret `HALTWARD_PACK_KEY`. Without it, installed copies can never receive a new list.
 4. If wanted, ask abuse.ch for written permission to use their data.
