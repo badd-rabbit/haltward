@@ -16,6 +16,10 @@ Red is only for real threats, always with an icon and words.
 
 Every rounded corner uses one `Squircle` component: a superellipse with exponent 4, radius limited to half the short side. Use CSS `corner-shape` where supported and a drawn SVG path elsewhere. Shadow and focus ring sit on an outer layer so they are not clipped. Both work in the macOS 27 webview.
 
+## Icon
+
+An H drawn as a gate: two posts, and a cobalt bar that holds it shut. The uninstaller shows the bar lifted. The tile uses Apple's own icon shape and size. `swift scripts/make-icons.swift` draws both into `crates/haltward-cli/assets`.
+
 ## Motion
 
 | Name | Behaviour |

@@ -11,6 +11,8 @@ A resolver on `127.0.0.1` answers "does not exist" for bad websites and passes e
 - The old settings are on disk before anything changes, and nothing changes unless the usual servers answer.
 - Stopping, shutting down, turning links off and uninstalling restore them. Uninstalling stops if it cannot.
 - A separate watchdog program checks every 2 seconds and restores them if the service dies. Measured after a force-kill: about 2.2 seconds.
+- Putting Haltward in the Trash instead of uninstalling it also restores them within seconds, and the watchdog removes what is left.
+- If its notes about the old settings are lost, it goes back to the network's own servers.
 - If lookups keep failing, Haltward steps aside for a minute and tries again.
 - A setting someone changed since is never overwritten. It becomes the new usual server. After three changes in ten minutes Haltward leaves the settings alone.
 

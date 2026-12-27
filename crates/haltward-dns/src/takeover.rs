@@ -67,6 +67,8 @@ impl<N: Network> Takeover<N> {
         Self { network, folder: folder.into(), changed_by_others: vec![] }
     }
 
+    /// Only call this while Haltward's own resolver holds the local address.
+    ///
     /// Brings the settings in line with the current connection. `ready` receives the usual servers and,
     /// when its second argument is true, says whether they answer. Nothing is taken over unless they do.
     pub fn step(&mut self, ready: impl Fn(&[SocketAddr], bool) -> bool) -> io::Result<State> {
@@ -89,10 +91,12 @@ impl<N: Network> Takeover<N> {
         let known = saved.iter().position(|s| s.id == id);
         let original = match (ours, known) {
             (true, Some(at)) => saved[at].servers.clone(),
+            // Haltward answers here, so the setting was its own and the notes were lost. The network's own
+            // servers are the safe choice to go back to.
             (true, None) => {
-                // Not Haltward's doing, or its notes were lost. Answering keeps the person online either way.
-                ready(&addresses(&automatic), false);
-                return Ok(State::OtherResolver);
+                saved.push(Saved { id: id.clone(), servers: vec![] });
+                self.save(&saved)?;
+                vec![]
             }
             (false, known) => {
                 if let Some(at) = known {
@@ -132,6 +136,15 @@ impl<N: Network> Takeover<N> {
     pub fn restore(&self) -> io::Result<usize> {
         let _lock = self.lock()?;
         Ok(self.release(self.saved()?, |_| true)?.len())
+    }
+
+    /// For when the notes are gone: hands the current connection back to its network's own servers.
+    /// Only call this when no other program answers at the local address.
+    pub fn restore_without_notes(&self) -> io::Result<()> {
+        match self.network.active()? {
+            Active::Connected { id, manual, .. } if manual == [LOCAL] => self.network.set(&id, &[]),
+            _ => Ok(()),
+        }
     }
 
     pub fn is_active(&self) -> bool {
@@ -340,10 +353,26 @@ mod tests {
         let mut s = setup();
         assert_eq!(s.takeover.step(|_, _| false).unwrap(), State::NoAnswer);
         assert!(s.network.now("wifi").is_empty());
-        s.network.type_in("wifi", &["127.0.0.1"]);
-        assert_eq!(s.takeover.step(|_, _| true).unwrap(), State::OtherResolver);
+    }
+
+    #[test]
+    fn lost_notes_lead_back_to_the_networks_own_servers() {
+        let mut s = setup();
+        s.takeover.step(|_, _| true).unwrap();
+        std::fs::remove_dir_all(s.dir.path()).unwrap();
+        s.takeover.restore_without_notes().unwrap();
+        assert!(s.network.now("wifi").is_empty());
+
+        // Started again after the notes were lost: it takes responsibility for its own address.
+        let mut s = setup();
+        s.network.type_in("wifi", &[LOCAL]);
+        assert_eq!(s.takeover.step(|_, _| true).unwrap(), State::On);
         s.takeover.restore().unwrap();
-        assert_eq!(s.network.now("wifi"), ["127.0.0.1"]);
+        assert!(s.network.now("wifi").is_empty());
+
+        s.network.type_in("wifi", &["9.9.9.9"]);
+        s.takeover.restore_without_notes().unwrap();
+        assert_eq!(s.network.now("wifi"), ["9.9.9.9"]);
     }
 
     #[test]

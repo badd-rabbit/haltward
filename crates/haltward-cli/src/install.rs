@@ -64,7 +64,8 @@ impl Layout {
         let fresh = self.base.join("new.app");
         remove(&fresh)?;
         folder(&fresh.join("Contents/MacOS"))?;
-        write(&fresh.join("Contents/Info.plist"), &app_plist(SERVICE, "Haltward Guard", "haltwardd"), 0o644)?;
+        write(&fresh.join("Contents/Info.plist"), app_plist(SERVICE, "Haltward Guard", "haltwardd"), 0o644)?;
+        icon(&fresh, include_bytes!("../assets/haltward.icns"))?;
         for (from, name) in [(&guard, "haltwardd"), (&here, "haltward")] {
             let to = fresh.join("Contents/MacOS").join(name);
             copy(from, &to)?;
@@ -73,7 +74,6 @@ impl Layout {
         // Everything still works without the list, just with fewer things to recognise.
         let list = here.with_file_name("threats.pack");
         if list.is_file() {
-            folder(&fresh.join("Contents/Resources"))?;
             let to = fresh.join("Contents/Resources/threats.pack");
             copy(&list, &to)?;
             fs::set_permissions(&to, Permissions::from_mode(0o644))?;
@@ -89,7 +89,8 @@ impl Layout {
         remove(&fresh)?;
         folder(&fresh.join("Contents/MacOS"))?;
         let plist = app_plist("org.haltward.uninstaller", "Uninstall Haltward", "uninstall");
-        write(&fresh.join("Contents/Info.plist"), &plist, 0o644)?;
+        write(&fresh.join("Contents/Info.plist"), plist, 0o644)?;
+        icon(&fresh, include_bytes!("../assets/uninstall.icns"))?;
         write(&fresh.join("Contents/MacOS/uninstall"), UNINSTALLER, 0o755)?;
         fs::create_dir_all(self.uninstaller.parent().unwrap_or(&self.base))?;
         remove(&self.uninstaller)?;
@@ -100,10 +101,10 @@ impl Layout {
         }
         let guard = self.program("haltwardd");
         let cli = self.program("haltward");
-        write(&self.service, &launch_plist(SERVICE, &[&guard.to_string_lossy()], ""), 0o644)?;
-        write(&self.watchdog, &launch_plist(WATCHDOG, &[&guard.to_string_lossy(), "watchdog"], ""), 0o644)?;
+        write(&self.service, launch_plist(SERVICE, &[&guard.to_string_lossy()], ""), 0o644)?;
+        write(&self.watchdog, launch_plist(WATCHDOG, &[&guard.to_string_lossy(), "watchdog"], ""), 0o644)?;
         let session = "\n  <key>LimitLoadToSessionType</key><string>Aqua</string>";
-        write(&self.notifier, &launch_plist(NOTIFIER, &[&cli.to_string_lossy(), "notifier"], session), 0o644)?;
+        write(&self.notifier, launch_plist(NOTIFIER, &[&cli.to_string_lossy(), "notifier"], session), 0o644)?;
         // Never replace something else that happens to use the name.
         if self.link.symlink_metadata().is_err() {
             symlink(&cli, &self.link)?;
@@ -233,8 +234,9 @@ fn stop_services(layout: &Layout) -> Result<(), String> {
         let _ = Command::new("/bin/launchctl").args(["bootout", &target]).output();
     };
     quiet(format!("system/{SERVICE}"));
-    let guard = layout.program("haltwardd");
-    if guard.exists() {
+    // The installed copy may have been deleted by hand, so fall back to the one next to this program.
+    let beside = std::env::current_exe().map(|here| here.with_file_name("haltwardd")).unwrap_or_default();
+    if let Some(guard) = [layout.program("haltwardd"), beside].into_iter().find(|guard| guard.exists()) {
         let output = Command::new(guard).arg("restore-dns").output().map_err(|e| e.to_string())?;
         if !output.status.success() {
             let why = String::from_utf8_lossy(&output.stderr);
@@ -305,7 +307,12 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
     io::copy(&mut fs::File::open(from)?, &mut fs::File::create_new(to)?).map(drop)
 }
 
-fn write(path: &Path, text: &str, mode: u32) -> io::Result<()> {
+fn icon(app: &Path, image: &[u8]) -> io::Result<()> {
+    folder(&app.join("Contents/Resources"))?;
+    write(&app.join("Contents/Resources/icon.icns"), image, 0o644)
+}
+
+fn write(path: &Path, text: impl AsRef<[u8]>, mode: u32) -> io::Result<()> {
     fs::write(path, text)?;
     fs::set_permissions(path, Permissions::from_mode(mode))
 }
@@ -328,7 +335,7 @@ fn plist(body: &str) -> String {
 fn app_plist(id: &str, name: &str, program: &str) -> String {
     let version = env!("CARGO_PKG_VERSION");
     plist(&format!(
-        "\n  <key>CFBundleIdentifier</key><string>{id}</string>\n  <key>CFBundleName</key><string>{name}</string>\n  <key>CFBundleExecutable</key><string>{program}</string>\n  <key>CFBundlePackageType</key><string>APPL</string>\n  <key>CFBundleShortVersionString</key><string>{version}</string>\n  <key>LSUIElement</key><true/>"
+        "\n  <key>CFBundleIdentifier</key><string>{id}</string>\n  <key>CFBundleName</key><string>{name}</string>\n  <key>CFBundleExecutable</key><string>{program}</string>\n  <key>CFBundleIconFile</key><string>icon</string>\n  <key>CFBundlePackageType</key><string>APPL</string>\n  <key>CFBundleShortVersionString</key><string>{version}</string>\n  <key>LSUIElement</key><true/>"
     ))
 }
 

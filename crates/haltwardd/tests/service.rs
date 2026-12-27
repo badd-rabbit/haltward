@@ -292,4 +292,25 @@ fn bad_websites_are_blocked_and_a_crash_never_leaves_anyone_offline() {
     assert!(Command::new("/bin/kill").arg(service.child.id().to_string()).status().unwrap().success());
     assert!(ends_within(&mut service.child, long));
     assert_eq!(network(), original);
+
+    // Its folder is deleted, as when someone drags Haltward to the Trash.
+    service.child = start(&[]);
+    eventually("the guard did not start a third time", long, taken);
+    fs::remove_dir_all(path("data")).unwrap();
+    assert!(ends_within(&mut service.child, long));
+    assert_eq!(network(), original);
+
+    // The same, but the service is killed too. The watchdog has no notes to go by.
+    service.child = start(&[]);
+    eventually("the guard did not start a fourth time", long, taken);
+    let mut watchdog = start(&["watchdog"]);
+    assert!(Command::new("/bin/kill").args(["-9", &service.child.id().to_string()]).status().unwrap().success());
+    fs::remove_dir_all(path("data")).unwrap();
+    let restored = Instant::now();
+    while network() != original && restored.elapsed() < long {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = watchdog.kill();
+    let _ = watchdog.wait();
+    assert_eq!(network(), original, "the watchdog did not restore without notes");
 }

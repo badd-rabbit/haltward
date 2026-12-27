@@ -158,6 +158,13 @@ fn installing_lays_out_valid_files_and_uninstalling_removes_them() {
         works("/usr/bin/plutil", &["-lint"], &plist);
     }
     works("/usr/bin/codesign", &["--verify", "--strict"], &app);
+    for bundle in [&app, &uninstaller] {
+        let icon = bundle.join("Contents/Resources/icon.icns");
+        works("/usr/bin/sips", &["-g", "pixelWidth"], &icon);
+        assert!(std::fs::read(&icon).unwrap().starts_with(b"icns"));
+        let plist = std::fs::read_to_string(bundle.join("Contents/Info.plist")).unwrap();
+        assert!(plist.contains("<key>CFBundleIconFile</key><string>icon</string>"));
+    }
     for file in ["MacOS/haltward", "MacOS/haltwardd", "Resources/threats.pack"] {
         let file = app.join("Contents").join(file);
         assert!(file.exists());

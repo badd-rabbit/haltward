@@ -38,7 +38,13 @@ impl Links {
 
     /// Puts the DNS settings back. Returns how many connections could not be reached.
     pub fn restore(&self, data: &Path) -> io::Result<usize> {
-        self.takeover(data).restore()
+        let takeover = self.takeover(data);
+        let left = if data.exists() { takeover.restore()? } else { 0 };
+        // Someone may have deleted Haltward's folder, and its notes with it. Leave other programs' settings alone.
+        if is_alive(self.listen) || std::net::UdpSocket::bind(self.listen).is_ok() {
+            takeover.restore_without_notes()?;
+        }
+        Ok(left)
     }
 
     /// Runs as its own program, so it survives when the service does not.
@@ -46,11 +52,18 @@ impl Links {
         let takeover = self.takeover(data);
         loop {
             std::thread::sleep(Duration::from_secs(2));
+            if self.pretend.is_none() && was_deleted() {
+                match self.restore(data) {
+                    Ok(_) => finish_removal(),
+                    Err(error) => eprintln!("The DNS settings could not be restored yet: {error}"),
+                }
+                continue;
+            }
             // Ask twice, because one lost answer is not a crash.
-            if takeover.is_active() && !is_alive(self.listen) {
+            if (takeover.is_active() || !data.exists()) && !is_alive(self.listen) {
                 std::thread::sleep(Duration::from_millis(500));
                 if !is_alive(self.listen) {
-                    match takeover.restore() {
+                    match self.restore(data) {
                         Ok(_) => eprintln!("The service stopped answering, so the DNS settings were restored."),
                         Err(error) => eprintln!("The DNS settings could not be restored yet: {error}"),
                     }
@@ -60,12 +73,55 @@ impl Links {
     }
 }
 
+/// True when someone put the app in the Trash instead of uninstalling it.
+fn was_deleted() -> bool {
+    let gone = || std::env::current_exe().is_ok_and(|program| !program.exists());
+    // Ask twice, in case a new version is being moved into place.
+    gone() && {
+        std::thread::sleep(Duration::from_secs(1));
+        gone()
+    }
+}
+
+/// Removes what a deleted app leaves behind, so nothing fails to start at every restart. Never returns
+/// when it works, because the last step ends this program. The installer creates these paths.
+fn finish_removal() {
+    let launchctl = |target: &str| {
+        let _ = std::process::Command::new("/bin/launchctl").args(["bootout", target]).output();
+    };
+    let person = std::fs::metadata("/dev/console").map(|info| std::os::unix::fs::MetadataExt::uid(&info));
+    launchctl("system/org.haltward.guard");
+    launchctl(&format!("gui/{}/org.haltward.notifier", person.unwrap_or(0)));
+    for left in [
+        "/Library/LaunchDaemons/org.haltward.guard.plist",
+        "/Library/LaunchAgents/org.haltward.notifier.plist",
+        "/Library/LaunchDaemons/org.haltward.watchdog.plist",
+    ] {
+        let _ = std::fs::remove_file(left);
+    }
+    let command = Path::new("/usr/local/bin/haltward");
+    let ours = std::fs::read_link(command).is_ok_and(|to| to.starts_with("/Library/Application Support/Haltward"));
+    if ours && !command.exists() {
+        let _ = std::fs::remove_file(command);
+    }
+    launchctl("system/org.haltward.watchdog");
+}
+
 impl Service {
     pub fn guard_links(self: &Arc<Self>, links: &Links) {
         let mut takeover = links.takeover(&self.data);
         let mut resolver = None;
         let mut not_before = Instant::now();
         loop {
+            if !self.data.exists() || was_deleted() {
+                eprintln!("Haltward's files were deleted. Restoring the DNS settings.");
+                self.stopping.store(true, Ordering::SeqCst);
+                match links.restore(&self.data) {
+                    // If only the data is gone, the system starts the service again and it makes a new folder.
+                    Ok(_) => std::process::exit(1),
+                    Err(error) => eprintln!("The DNS settings could not be restored yet: {error}"),
+                }
+            }
             let wait = if !lock(&self.settings).links {
                 self.step_aside(&takeover, "It is turned off. Turn it on with `haltward links on`.");
                 LOOK_EVERY
