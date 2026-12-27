@@ -1,0 +1,447 @@
+use crate::files::{Access, FileGuard};
+use crate::history::History;
+use crate::links::Links;
+use crate::quarantine::Quarantine;
+use crate::threats::{Source, Threats};
+use crate::{lock, messages, server};
+use haltward_engine::{DomainList, Report, Verdict, analyze_program};
+use haltward_ipc::{Event, Guard, GuardState, Request, Response, Status};
+use haltward_platform::{ProcessEvent, ProcessWatcher, StopError, stop};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, DirBuilder};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const LOOK_EVERY: Duration = Duration::from_millis(25);
+/// The same uncertain thing is mentioned once in this time.
+const REPEAT_UNSURE: Duration = Duration::from_secs(600);
+const REPEAT_DANGEROUS: Duration = Duration::from_secs(60);
+const MOST_REMEMBERED: usize = 1000;
+const MOST_HISTORY: usize = 500;
+
+pub struct Config {
+    /// Where quarantine and history are kept.
+    pub data: PathBuf,
+    pub socket: PathBuf,
+    pub folders: Vec<PathBuf>,
+    pub links: Option<Links>,
+    pub threats: Source,
+    /// For tests: only judge programs started by this one, so real programs are never touched.
+    pub only_under: Option<u32>,
+}
+
+impl Config {
+    pub fn installed() -> Self {
+        let mut folders: Vec<PathBuf> =
+            ["/Library/LaunchAgents", "/Library/LaunchDaemons", "/Users/Shared", "/private/tmp"]
+                .map(PathBuf::from)
+                .into();
+        for home in fs::read_dir("/Users").into_iter().flatten().flatten() {
+            let name = home.file_name();
+            if name != "Shared" && !name.to_string_lossy().starts_with('.') && home.path().is_dir() {
+                folders.extend(["Downloads", "Desktop", "Library/LaunchAgents"].map(|f| home.path().join(f)));
+            }
+        }
+        Self {
+            data: "/Library/Application Support/Haltward/data".into(),
+            socket: haltward_ipc::SOCKET.into(),
+            folders,
+            links: Some(Links::installed()),
+            threats: Source::installed(),
+            only_under: None,
+        }
+    }
+}
+
+/// A file its owner chose to restore. It is not quarantined again while it stays the same.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct Allowed {
+    path: PathBuf,
+    fingerprint: String,
+}
+
+/// Choices that outlive a restart.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Settings {
+    pub links: bool,
+    allowed_sites: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { links: true, allowed_sites: vec![] }
+    }
+}
+
+pub struct Service {
+    pub data: PathBuf,
+    pub settings: Mutex<Settings>,
+    allowed_sites: Mutex<DomainList>,
+    pub threats: Threats,
+    /// Set before the service ends, so no guard starts something new.
+    pub stopping: AtomicBool,
+    pub links: Mutex<Guard>,
+    links_thread: Mutex<Option<std::thread::Thread>>,
+    quarantine: Quarantine,
+    history: Mutex<History>,
+    allowed: Mutex<Vec<Allowed>>,
+    listeners: Mutex<Vec<(u32, SyncSender<Event>)>>,
+    mentioned: Mutex<HashMap<String, Instant>>,
+    since: u64,
+    commands: Mutex<Guard>,
+    files: Mutex<Guard>,
+}
+
+/// Runs the service until the computer stops it.
+pub fn run(config: Config) -> Result<(), String> {
+    let say = |error: io::Error| error.to_string();
+    DirBuilder::new().recursive(true).mode(0o700).create(&config.data).map_err(say)?;
+    let quarantine = Quarantine::open(&config.data.join("quarantine")).map_err(say)?;
+    let guard = |name: &str| {
+        Mutex::new(Guard { name: name.into(), state: GuardState::Failed, detail: "It has not started yet.".into() })
+    };
+    let allowed = fs::read(config.data.join("allowed.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let settings: Settings = fs::read(config.data.join("settings.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    let has_links = config.links.is_some();
+    let service = Arc::new(Service {
+        history: Mutex::new(History::open(&config.data)),
+        allowed: Mutex::new(allowed.unwrap_or_default()),
+        listeners: Mutex::default(),
+        mentioned: Mutex::default(),
+        since: crate::now(),
+        allowed_sites: Mutex::new(DomainList::parse(&settings.allowed_sites.join("\n"))),
+        settings: Mutex::new(settings),
+        threats: Threats::new(config.threats, &config.data)?,
+        stopping: AtomicBool::new(false),
+        links: guard("Links"),
+        links_thread: Mutex::default(),
+        commands: guard("Commands"),
+        files: guard("Files"),
+        data: config.data,
+        quarantine,
+    });
+
+    if !has_links {
+        *lock(&service.links) =
+            Guard { name: "Links".into(), state: GuardState::Paused, detail: "Not part of this test.".into() };
+    }
+
+    let listener = server::listen(&config.socket).map_err(say)?;
+    let leave = {
+        let (service, links) = (Arc::clone(&service), config.links.clone());
+        move || {
+            service.stopping.store(true, Ordering::SeqCst);
+            // The watchdog would do this too, but a few seconds later.
+            if let Some(Err(error)) = links.as_ref().map(|links| links.restore(&service.data)) {
+                eprintln!("The DNS settings could not be restored: {error}");
+            }
+        }
+    };
+    let on_stop = leave.clone();
+    ctrlc::set_handler(move || {
+        on_stop();
+        std::process::exit(0);
+    })
+    .map_err(|e| e.to_string())?;
+    let commands = Arc::clone(&service);
+    let start = |name: &str, work: Box<dyn FnOnce() + Send>| {
+        let leave = leave.clone();
+        std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                // A guard that fails must not fail silently. End the service, and launchd starts a fresh one.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+                eprintln!("A guard stopped unexpectedly. Restarting.");
+                leave();
+                std::process::exit(1);
+            })
+            .map_err(say)
+    };
+    start("commands", Box::new(move || commands.guard_commands(config.only_under)))?;
+    let files = Arc::clone(&service);
+    start("files", Box::new(move || files.guard_files(config.folders)))?;
+    let threats = Arc::clone(&service);
+    start("threats", Box::new(move || threats.threats.run()))?;
+    if let Some(links) = config.links {
+        let guard = Arc::clone(&service);
+        let thread = start("links", Box::new(move || guard.guard_links(&links)))?;
+        *lock(&service.links_thread) = Some(thread.thread().clone());
+    }
+    server::serve(&listener, &service);
+    Ok(())
+}
+
+impl Service {
+    pub fn answer(&self, request: Request, user: u32) -> Response {
+        match request {
+            Request::Status => Response::Status(Status {
+                version: env!("CARGO_PKG_VERSION").into(),
+                since: self.since,
+                guards: vec![
+                    lock(&self.commands).clone(),
+                    lock(&self.files).clone(),
+                    lock(&self.links).clone(),
+                    self.threats.status(),
+                ],
+            }),
+            Request::History { limit } => Response::History(lock(&self.history).recent(limit.min(MOST_HISTORY), user)),
+            Request::Quarantine => Response::Quarantine(self.quarantine.list(user)),
+            // These weaken protection. Restoring also trusts the file from then on. Malware running as this
+            // user must not be able to ask for it, so it takes the account the service runs as: root.
+            Request::Restore { .. } | Request::Links { .. } | Request::AllowSite { .. }
+                if user != rustix::process::geteuid().as_raw() =>
+            {
+                Response::Error("That needs an administrator password.".into())
+            }
+            Request::Links { on } => {
+                self.change_settings(|settings| settings.links = on);
+                Response::Done(if on { "Links are checked again." } else { "Links are no longer checked." }.into())
+            }
+            Request::AllowSite { site } => {
+                let site = site.trim().trim_end_matches('.').to_ascii_lowercase();
+                let usual = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+                if site.len() > 253 || !site.chars().all(usual) || DomainList::parse(&site).is_empty() {
+                    return Response::Error("Give just the website name, such as example.com.".into());
+                }
+                self.change_settings(|settings| {
+                    if !settings.allowed_sites.contains(&site) {
+                        settings.allowed_sites.push(site.clone());
+                    }
+                });
+                Response::Done(format!("{site} will not be blocked again."))
+            }
+            Request::Restore { id } => {
+                // Held through the move, so the file guard cannot see the file before it is allowed.
+                let mut allowed = lock(&self.allowed);
+                match self.quarantine.restore(&id, user) {
+                    Ok(held) => {
+                        allowed.push(Allowed { path: held.original.clone(), fingerprint: held.fingerprint });
+                        self.save_allowed(&allowed);
+                        Response::Done(format!("Restored to {}.", held.original.display()))
+                    }
+                    Err(error) => Response::Error(format!("The file was not restored because {error}.")),
+                }
+            }
+            Request::Delete { id } => match self.quarantine.delete(&id, user) {
+                Ok(_) => Response::Done("Deleted.".into()),
+                Err(error) => Response::Error(format!("The file was not deleted because {error}.")),
+            },
+            Request::Watch => Response::Error("Watching needs its own connection.".into()),
+        }
+    }
+
+    pub fn subscribe(&self, user: u32) -> Receiver<Event> {
+        let (sender, receiver) = sync_channel(64);
+        lock(&self.listeners).push((user, sender));
+        receiver
+    }
+
+    pub fn site_is_allowed(&self, site: &str) -> bool {
+        lock(&self.allowed_sites).blocks(site)
+    }
+
+    fn change_settings(&self, change: impl FnOnce(&mut Settings)) {
+        let mut settings = lock(&self.settings);
+        change(&mut settings);
+        *lock(&self.allowed_sites) = DomainList::parse(&settings.allowed_sites.join("\n"));
+        self.save("settings.json", &*settings);
+        if let Some(thread) = &*lock(&self.links_thread) {
+            thread.unpark();
+        }
+    }
+
+    fn save_allowed(&self, allowed: &[Allowed]) {
+        self.save("allowed.json", allowed);
+    }
+
+    fn save(&self, name: &str, value: &(impl Serialize + ?Sized)) {
+        let path = self.data.join(name);
+        let fresh = path.with_extension("new");
+        let saved = serde_json::to_vec(value).map_err(io::Error::from).and_then(|b| fs::write(&fresh, b));
+        if let Err(error) = saved.and_then(|()| fs::rename(&fresh, &path)) {
+            eprintln!("{name} could not be saved: {error}");
+        }
+    }
+
+    pub fn record(&self, event: &Event, announce: bool) {
+        if let Err(error) = lock(&self.history).add(event) {
+            eprintln!("History could not be saved: {error}");
+        }
+        if announce {
+            lock(&self.listeners).retain(|(user, sender)| {
+                (*user != 0 && *user != event.user)
+                    || !matches!(sender.try_send(event.clone()), Err(TrySendError::Disconnected(_)))
+            });
+        }
+    }
+
+    /// True the first time something is mentioned within `period`.
+    pub fn is_news(&self, key: String, period: Duration) -> bool {
+        let mut mentioned = lock(&self.mentioned);
+        if mentioned.len() >= MOST_REMEMBERED {
+            mentioned.retain(|_, when| when.elapsed() < REPEAT_DANGEROUS);
+            if mentioned.len() >= MOST_REMEMBERED {
+                mentioned.clear();
+            }
+        }
+        let news = mentioned.get(&key).is_none_or(|when| when.elapsed() >= period);
+        if news {
+            mentioned.insert(key, Instant::now());
+        }
+        news
+    }
+
+    fn guard_commands(&self, only_under: Option<u32>) {
+        let set = |state, detail: &str| {
+            let mut guard = lock(&self.commands);
+            guard.state = state;
+            guard.detail = detail.into();
+        };
+        let mut watcher = match ProcessWatcher::new() {
+            Ok(watcher) => watcher,
+            Err(error) => {
+                // Leaving ends the service, and launchd tries again.
+                eprintln!("{error}");
+                return;
+            }
+        };
+        let mut family: HashSet<u32> = only_under.into_iter().collect();
+        loop {
+            match watcher.poll() {
+                Ok(mut events) => {
+                    set(GuardState::On, "Watching commands as they start.");
+                    events.sort_by_key(|e| (e.start_time, e.pid));
+                    let mut ended = HashSet::new();
+                    for event in events {
+                        if only_under.is_some() {
+                            if !event.parent.is_some_and(|p| family.contains(&p)) {
+                                continue;
+                            }
+                            family.insert(event.pid);
+                        }
+                        if !ended.contains(&event.pid) {
+                            self.judge_command(&event, &mut watcher, &mut ended);
+                        }
+                    }
+                }
+                Err(error) => set(GuardState::Failed, &error.to_string()),
+            }
+            std::thread::sleep(LOOK_EVERY);
+        }
+    }
+
+    fn judge_command(&self, event: &ProcessEvent, watcher: &mut ProcessWatcher, ended: &mut HashSet<u32>) {
+        let mut pipeline = vec![];
+        let (report, joined) = analyze_program(&event.argv, || {
+            pipeline = watcher.pipeline_of(event);
+            pipeline.iter().map(|p| p.argv.clone()).collect()
+        });
+        let programs = if joined { pipeline } else { vec![event.clone()] };
+        let command = programs.iter().map(|p| p.argv.join(" ")).collect::<Vec<_>>().join(" | ");
+        let user = person(event.user);
+        match report.verdict() {
+            Verdict::Clear => {}
+            Verdict::Unsure => {
+                if self.is_news(format!("{user} {command}"), REPEAT_UNSURE) {
+                    self.record(&messages::command_noticed(&report, &command, user), true);
+                }
+            }
+            Verdict::Dangerous => {
+                let mut failure = None;
+                let before = ended.len();
+                for program in &programs {
+                    match stop(program.pid, program.start_time) {
+                        Ok(pids) => ended.extend(pids),
+                        // The reader of a pipe matters most, so keep its reason.
+                        Err(error) => failure = Some(error),
+                    }
+                }
+                // Something that ended by itself while another part was stopped is not a failure.
+                let event = match failure {
+                    Some(error) if ended.len() == before || error != StopError::Gone => {
+                        messages::command_not_stopped(&report, &command, &error.to_string(), user)
+                    }
+                    _ => messages::command_stopped(&report, &command, user),
+                };
+                let news = self.is_news(format!("{user} {:?} {command}", event.outcome), REPEAT_DANGEROUS);
+                self.record(&event, news);
+            }
+        }
+    }
+
+    fn guard_files(&self, folders: Vec<PathBuf>) {
+        let guard = match FileGuard::new(folders, self.quarantine.folder().to_path_buf()) {
+            Ok(guard) => guard,
+            Err(error) => {
+                eprintln!("{error}");
+                return;
+            }
+        };
+        guard.run(
+            || self.threats.engine(),
+            |access| self.show_access(&access),
+            |path, result| {
+                if let Ok(report) = result {
+                    self.judge_file(path, &report);
+                }
+            },
+        );
+    }
+
+    fn show_access(&self, access: &Access) {
+        let names = |paths: &[PathBuf]| paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
+        let mut guard = lock(&self.files);
+        (guard.state, guard.detail) = if access.refused.is_empty() {
+            (GuardState::On, format!("Watching {} folders for new files.", access.watching.len()))
+        } else {
+            (GuardState::NeedsPermission, format!("macOS does not let Haltward look in: {}.", names(&access.refused)))
+        };
+    }
+
+    fn judge_file(&self, path: &Path, report: &Report) {
+        if report.verdict() == Verdict::Clear {
+            return;
+        }
+        let Some(fingerprint) = report.fingerprint.as_deref() else { return };
+        // Compare real locations, because the watcher and the quarantine can name a folder differently.
+        let real = path.parent().and_then(|p| p.canonicalize().ok()).zip(path.file_name()).map(|(p, n)| p.join(n));
+        let allowed =
+            lock(&self.allowed).iter().any(|a| Some(&a.path) == real.as_ref() && a.fingerprint == fingerprint);
+        if allowed {
+            return;
+        }
+        let user = person(fs::symlink_metadata(path).ok().map(|m| m.uid()));
+        if report.verdict() == Verdict::Unsure {
+            if self.is_news(format!("{fingerprint} {}", path.display()), REPEAT_UNSURE) {
+                self.record(&messages::file_noticed(report, path, user), true);
+            }
+            return;
+        }
+        match self.quarantine.hold(path, fingerprint, messages::reason(report)) {
+            Ok(_) => self.record(&messages::file_held(report, path, user), true),
+            Err(_) if !path.exists() => {}
+            Err(error) => {
+                if self.is_news(format!("{fingerprint} {}", path.display()), REPEAT_UNSURE) {
+                    self.record(&messages::file_not_held(report, path, &error.to_string(), user), true);
+                }
+            }
+        }
+    }
+}
+
+/// Who should hear about it. Things done as root concern whoever is using the computer.
+pub fn person(user: Option<u32>) -> u32 {
+    match user {
+        Some(user) if user != 0 => user,
+        _ => fs::metadata("/dev/console").map_or(0, |m| m.uid()),
+    }
+}

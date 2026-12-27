@@ -1,0 +1,9 @@
+[package]
+name = "process-polling"
+version = "0.0.0"
+edition = "2024"
+publish = false
+[workspace]
+[dependencies]
+libproc = "0.15.0"
+sysinfo = "0.40.5"

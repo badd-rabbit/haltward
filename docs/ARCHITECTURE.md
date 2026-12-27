@@ -1,0 +1,32 @@
+# Architecture
+
+**Purpose:** how the parts work together. **Status:** engine, terminal app and Mac service exist, the rest is planned. **Related:** [structure](STRUCTURE.md), [threat model](THREAT-MODEL.md), [why Rust and Tauri](decisions/0001-rust-and-tauri.md)
+
+```
+ window + tray (normal user)      haltward CLI      shell add-on
+          \                            |                /
+           ---- local socket / named pipe, caller checked ----
+                                 |
+                haltwardd: background service (admin/root)
+      files | processes | DNS | quarantine | history
+                                 |
+          haltward-engine: YARA-X, hashes, domains, command rules
+```
+
+## Verdicts
+
+| Verdict | Meaning | Service response |
+|---|---|---|
+| `Clear` | Nothing found | None |
+| `Unsure` | Could be fine | Notify |
+| `Dangerous` | Exact match or complete attack pattern | Act, then notify |
+
+## Rules for the service
+
+- Before stopping a program, check its number and start time again. Stop its children too. Never touch the protected system list.
+- Turning protection off, uninstalling, restoring a file and allowing a website need the system's admin prompt.
+- Hold to confirm prevents accidents. It is not a security control.
+- The service knows who is asking from the socket itself, never from the message. People see only their own events and files.
+- The window never runs as admin. The terminal app does only for `--install`, `--uninstall`, `quarantine restore` and `links`.
+- The watchdog is a second process, because a crashed service cannot clean up after itself.
+- A root service cannot show notifications, so a small notifier runs in each person's session and listens to the service.

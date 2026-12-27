@@ -1,0 +1,20 @@
+# Terminal app
+
+**Purpose:** use Haltward without the window. **Status:** done on macOS. **Related:** [status](../STATUS.md), [files](files.md), [commands](commands.md)
+
+**Code:** `crates/haltward-cli/src`. **Tests:** `crates/haltward-cli/tests/cli.rs`
+
+| Command | State |
+|---|---|
+| `haltward --try [PATH] [--seconds N]` | Done |
+| `haltward scan PATH [--json]` | Done |
+| `haltward check-command [COMMAND]` | Done. Reads standard input when no command is given |
+| `haltward status` | Done. Exits with 2 when a guard needs attention |
+| `haltward history` | Done |
+| `haltward quarantine [restore NUMBER, delete NUMBER]` | Done. Restoring asks for a password |
+| `haltward links on`, `off`, `allow SITE` | Done. Asks for a password |
+| `haltward --install`, `--uninstall [--quarantine keep, delete]` | Done, run on one Mac. See [service](service.md). Other systems say it is not ready and exit with 2 |
+
+Exit codes: 0 clear, 1 dangerous, 2 could not finish, 3 unsure.
+
+Control characters are removed from file names and commands before printing, and likely secrets are hidden.

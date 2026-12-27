@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.101"
+
+[workspace.dependencies]
+haltward-engine = { path = "crates/haltward-engine" }
+haltward-dns = { path = "crates/haltward-dns" }
+haltward-ipc = { path = "crates/haltward-ipc" }
+haltward-pack = { path = "crates/haltward-pack" }
+haltward-platform = { path = "crates/haltward-platform" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false

@@ -1,0 +1,13 @@
+# File scanning
+
+**Purpose:** find malicious files. **Status:** scans on request, and in the background through the [service](service.md). **Related:** [status](../STATUS.md), [threat data](../THREAT-DATA.md), [quarantine](quarantine.md)
+
+**Code:** `crates/haltward-engine/src/file.rs`, `rules/yara/core.yar`. **Tests:** `crates/haltward-engine/tests/files.rs`
+
+Each file is compared with known fingerprints (SHA-256) and YARA rules. A rule leads to `Dangerous` only when its metadata says `confidence = "high"`.
+
+- Links are not followed. Pipes, devices and undownloaded cloud files are skipped.
+- Files over 64 MB are read in pieces. Each check stops after 30 seconds.
+- Anything skipped or unreadable is reported as not checked.
+
+**Limits:** `haltward scan` recognises only the EICAR test file, because it does not use the threat list yet. The service does. Archives are not opened. Matches with rules from the list only notify.

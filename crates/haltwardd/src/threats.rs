@@ -1,0 +1,231 @@
+//! What Haltward recognises. Starts with the built-in checks and swaps in the threat list when it is ready.
+
+use crate::lock;
+use haltward_engine::{DomainList, Engine, HashList};
+use haltward_ipc::{Guard, GuardState};
+use haltward_pack::{MOST_PACKED, Pack};
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::Duration;
+
+const PUBLIC_KEY: &str = include_str!("../../../rules/threat-pack.pub");
+/// Empty until the project has a public home. Then the list never updates by itself.
+const LINK: &str = include_str!("../../../rules/threat-pack.url");
+const UPDATE_EVERY: u64 = 24 * 3600;
+const RETRY_EVERY: u64 = 3600;
+const OLD_AFTER_DAYS: u64 = 14;
+
+pub struct Source {
+    pub key: [u8; 32],
+    pub link: Option<String>,
+    /// The copy that came with the installer.
+    pub bundled: PathBuf,
+}
+
+impl Source {
+    pub fn installed() -> Self {
+        let beside = std::env::current_exe().unwrap_or_default().with_file_name("../Resources/threats.pack");
+        Self {
+            key: haltward_pack::parse_key(PUBLIC_KEY).unwrap_or_default(),
+            link: Some(LINK.trim()).filter(|l| !l.is_empty()).map(Into::into),
+            bundled: beside,
+        }
+    }
+}
+
+pub struct Threats {
+    source: Source,
+    downloaded: PathBuf,
+    engine: Mutex<Arc<Engine>>,
+    sites: RwLock<DomainList>,
+    loaded: Mutex<Option<Loaded>>,
+}
+
+#[derive(Clone, Copy)]
+struct Loaded {
+    number: u64,
+    sites: usize,
+    fingerprints: usize,
+}
+
+impl Threats {
+    pub fn new(source: Source, data: &std::path::Path) -> Result<Self, String> {
+        Ok(Self {
+            source,
+            downloaded: data.join("threats.pack"),
+            engine: Mutex::new(Arc::new(Engine::builtin().map_err(|e| e.to_string())?)),
+            sites: RwLock::default(),
+            loaded: Mutex::default(),
+        })
+    }
+
+    /// Stays valid while in use, even if a newer list arrives.
+    pub fn engine(&self) -> Arc<Engine> {
+        Arc::clone(&lock(&self.engine))
+    }
+
+    pub fn blocks(&self, site: &str) -> bool {
+        self.sites.read().unwrap_or_else(PoisonError::into_inner).blocks(site)
+    }
+
+    pub fn status(&self) -> Guard {
+        let (state, detail) = match *lock(&self.loaded) {
+            None => {
+                (GuardState::Paused, "Only the built-in checks are active, because there is no threat list.".into())
+            }
+            Some(Loaded { number, sites, fingerprints }) => {
+                let days = crate::now().saturating_sub(number) / 86400;
+                let age = match days {
+                    0 => "today".into(),
+                    1 => "yesterday".into(),
+                    days => format!("{days} days ago"),
+                };
+                let old = if days >= OLD_AFTER_DAYS { " It is getting old." } else { "" };
+                (GuardState::On, format!("{sites} websites and {fingerprints} malware fingerprints, made {age}.{old}"))
+            }
+        };
+        Guard { name: "Threat list".into(), state, detail }
+    }
+
+    /// Loads the best list on disk, then keeps it fresh.
+    pub fn run(&self) {
+        let mut found: Vec<Pack> =
+            [&self.downloaded, &self.source.bundled].iter().filter_map(|p| self.read(&fs::read(p).ok()?)).collect();
+        found.sort_by_key(|pack| pack.number);
+        if let Some(pack) = found.pop() {
+            drop(found);
+            self.adopt(&pack);
+        }
+        let Some(link) = &self.source.link else {
+            loop {
+                std::thread::park();
+            }
+        };
+        // Uses the calendar, because timers stand still while a laptop sleeps.
+        let mut next = lock(&self.loaded).map_or(0, |list| list.number + UPDATE_EVERY);
+        loop {
+            if crate::now() >= next {
+                let wait = match self.update(link) {
+                    Ok(()) => UPDATE_EVERY,
+                    Err(error) => {
+                        eprintln!("The threat list was not updated: {error}");
+                        RETRY_EVERY
+                    }
+                };
+                next = crate::now() + wait;
+            }
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
+
+    fn update(&self, link: &str) -> Result<(), String> {
+        let part = self.downloaded.with_extension("part");
+        // Only fetches. The signature, not the connection, decides whether the file is trusted.
+        let output = Command::new("/usr/bin/curl")
+            .args(["-q", "--proto", if link.starts_with("http://127.0.0.1:") { "=http" } else { "=https" }, "-fsSL"])
+            .args(["--user-agent", "haltward", "--max-time", "300", "--max-filesize", &MOST_PACKED.to_string(), "-o"])
+            .arg(&part)
+            .arg(link)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().into());
+        }
+        let bytes = fs::read(&part).map_err(|e| e.to_string())?;
+        let pack = haltward_pack::open(&bytes, &self.source.key).map_err(|e| e.to_string())?;
+        let current = lock(&self.loaded).map_or(0, |l| l.number);
+        if pack.number > current && self.adopt(&pack) {
+            fs::rename(&part, &self.downloaded).map_err(|e| e.to_string())?;
+        }
+        let _ = fs::remove_file(part);
+        Ok(())
+    }
+
+    fn read(&self, bytes: &[u8]) -> Option<Pack> {
+        haltward_pack::open(bytes, &self.source.key)
+            .inspect_err(|error| eprintln!("A threat list was not used: {error}"))
+            .ok()
+    }
+
+    fn adopt(&self, pack: &Pack) -> bool {
+        let rules: Vec<(&str, &str)> = pack.rules.iter().map(|r| (r.name.as_str(), r.text.as_str())).collect();
+        let hashes = HashList::parse(&pack.fingerprints);
+        let fingerprints = hashes.len();
+        let engine = match Engine::with_pack(&rules, pack.muted.iter().cloned().collect(), hashes) {
+            Ok(engine) => engine,
+            Err(error) => {
+                eprintln!("{error}");
+                return false;
+            }
+        };
+        let sites = DomainList::parse(&pack.sites);
+        *lock(&self.loaded) = Some(Loaded { number: pack.number, sites: sites.len(), fingerprints });
+        *self.sites.write().unwrap_or_else(PoisonError::into_inner) = sites;
+        *lock(&self.engine) = Arc::new(engine);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    fn pack(number: u64, site: &str) -> Pack {
+        Pack { number, sites: site.into(), fingerprints: "ab".repeat(32), ..Pack::default() }
+    }
+    /// Serves each answer once, in order.
+    fn website(answers: Vec<Vec<u8>>) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let link = format!("http://{}/threats.pack", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for body in answers {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0; 2048]).unwrap();
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len())
+                    .unwrap();
+                stream.write_all(&body).unwrap();
+            }
+        });
+        link
+    }
+
+    #[test]
+    fn only_newer_signed_lists_are_taken() {
+        let secret = [3; 32];
+        let dir = tempfile::tempdir().unwrap();
+        let source = Source { key: haltward_pack::public_key(&secret), link: None, bundled: dir.path().join("none") };
+        let threats = Threats::new(source, dir.path()).unwrap();
+        assert_eq!(threats.status().state, GuardState::Paused);
+        let seal = |pack: &Pack, key: [u8; 32]| haltward_pack::seal(pack, &key).unwrap();
+        let mut cut = seal(&pack(30, "cut.test"), secret);
+        cut.truncate(100);
+        let link = website(vec![
+            seal(&pack(10, "first.test"), secret),
+            seal(&pack(20, "forged.test"), [4; 32]),
+            cut,
+            seal(&pack(5, "older.test"), secret),
+            seal(&pack(11, "second.test"), secret),
+        ]);
+        threats.update(&link).unwrap();
+        assert!(threats.blocks("www.first.test"));
+        assert!(threats.update(&link).is_err());
+        assert!(threats.update(&link).is_err());
+        threats.update(&link).unwrap();
+        assert!(threats.blocks("first.test") && !threats.blocks("older.test") && !threats.blocks("forged.test"));
+        threats.update(&link).unwrap();
+        assert!(threats.blocks("second.test") && !threats.blocks("first.test"));
+        assert!(threats.update(&link).is_err(), "the website is gone");
+        assert!(threats.blocks("second.test"));
+        let kept = haltward_pack::open(&fs::read(&threats.downloaded).unwrap(), &threats.source.key).unwrap();
+        assert_eq!(kept.number, 11);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn the_projects_own_key_is_valid() {
+        assert!(haltward_pack::parse_key(PUBLIC_KEY).is_some());
+    }
+}

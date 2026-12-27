@@ -1,0 +1,342 @@
+//! Installing and uninstalling on macOS.
+//!
+//! The service runs as root, so its files live where only root can change them. `/Applications` is not
+//! such a place: any admin's app can write there. It gets only the uninstaller.
+
+use crate::service;
+use haltward_ipc::{Client, GuardState, Request, Response};
+use std::fs::{self, Permissions};
+use std::io::{self, BufRead, IsTerminal, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+const SERVICE: &str = "org.haltward.guard";
+const WATCHDOG: &str = "org.haltward.watchdog";
+const NOTIFIER: &str = "org.haltward.notifier";
+
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Keep {
+    /// Leave quarantined files where they are.
+    Keep,
+    /// Delete quarantined files for good.
+    Delete,
+}
+
+/// Every path Haltward creates. `root` is `/`, or a test folder.
+struct Layout {
+    base: PathBuf,
+    app: PathBuf,
+    service: PathBuf,
+    watchdog: PathBuf,
+    notifier: PathBuf,
+    uninstaller: PathBuf,
+    link: PathBuf,
+}
+
+impl Layout {
+    fn new(root: &Path) -> Self {
+        let base = root.join("Library/Application Support/Haltward");
+        Self {
+            app: base.join("Haltward Guard.app"),
+            base,
+            service: root.join(format!("Library/LaunchDaemons/{SERVICE}.plist")),
+            watchdog: root.join(format!("Library/LaunchDaemons/{WATCHDOG}.plist")),
+            notifier: root.join(format!("Library/LaunchAgents/{NOTIFIER}.plist")),
+            uninstaller: root.join("Applications/Uninstall Haltward.app"),
+            link: root.join("usr/local/bin/haltward"),
+        }
+    }
+
+    fn program(&self, name: &str) -> PathBuf {
+        self.app.join("Contents/MacOS").join(name)
+    }
+
+    fn write(&self) -> io::Result<()> {
+        let here = std::env::current_exe()?.canonicalize()?;
+        let guard = here.with_file_name("haltwardd");
+        if !guard.is_file() {
+            return Err(io::Error::other(format!("{} is missing. Build it first", guard.display())));
+        }
+        folder(&self.base)?;
+        // Build beside the old copy, then swap, so a failed copy never leaves half an app.
+        let fresh = self.base.join("new.app");
+        remove(&fresh)?;
+        folder(&fresh.join("Contents/MacOS"))?;
+        write(&fresh.join("Contents/Info.plist"), &app_plist(SERVICE, "Haltward Guard", "haltwardd"), 0o644)?;
+        for (from, name) in [(&guard, "haltwardd"), (&here, "haltward")] {
+            let to = fresh.join("Contents/MacOS").join(name);
+            fs::copy(from, &to)?;
+            fs::set_permissions(&to, Permissions::from_mode(0o755))?;
+        }
+        // Everything still works without the list, just with fewer things to recognise.
+        let list = here.with_file_name("threats.pack");
+        if list.is_file() {
+            folder(&fresh.join("Contents/Resources"))?;
+            let to = fresh.join("Contents/Resources/threats.pack");
+            fs::copy(list, &to)?;
+            fs::set_permissions(&to, Permissions::from_mode(0o644))?;
+        } else {
+            println!("The threat list is not included here. Haltward downloads it when it can.");
+        }
+        run("/usr/bin/codesign", &["--force", "--sign", "-", "--deep", &fresh.to_string_lossy()])?;
+        remove(&self.app)?;
+        fs::rename(&fresh, &self.app)?;
+
+        // Built where only root can write, then moved into place in one step.
+        let fresh = self.base.join("new-uninstaller.app");
+        remove(&fresh)?;
+        folder(&fresh.join("Contents/MacOS"))?;
+        let plist = app_plist("org.haltward.uninstaller", "Uninstall Haltward", "uninstall");
+        write(&fresh.join("Contents/Info.plist"), &plist, 0o644)?;
+        write(&fresh.join("Contents/MacOS/uninstall"), UNINSTALLER, 0o755)?;
+        fs::create_dir_all(self.uninstaller.parent().unwrap_or(&self.base))?;
+        remove(&self.uninstaller)?;
+        fs::rename(&fresh, &self.uninstaller)?;
+
+        for path in [&self.service, &self.notifier, &self.link] {
+            fs::create_dir_all(path.parent().unwrap_or(&self.base))?;
+        }
+        let guard = self.program("haltwardd");
+        let cli = self.program("haltward");
+        write(&self.service, &launch_plist(SERVICE, &[&guard.to_string_lossy()], ""), 0o644)?;
+        write(&self.watchdog, &launch_plist(WATCHDOG, &[&guard.to_string_lossy(), "watchdog"], ""), 0o644)?;
+        let session = "\n  <key>LimitLoadToSessionType</key><string>Aqua</string>";
+        write(&self.notifier, &launch_plist(NOTIFIER, &[&cli.to_string_lossy(), "notifier"], session), 0o644)?;
+        // Never replace something else that happens to use the name.
+        if self.link.symlink_metadata().is_err() {
+            symlink(&cli, &self.link)?;
+        }
+        Ok(())
+    }
+
+    fn erase(&self, keep: Keep) -> io::Result<()> {
+        for path in [&self.service, &self.watchdog, &self.notifier, &self.uninstaller] {
+            remove(path)?;
+        }
+        if fs::read_link(&self.link).is_ok_and(|to| to == self.program("haltward")) {
+            remove(&self.link)?;
+        }
+        match keep {
+            Keep::Delete => remove(&self.base),
+            Keep::Keep => {
+                for entry in fs::read_dir(&self.base).into_iter().flatten().flatten() {
+                    if entry.file_name() != "data" {
+                        remove(&entry.path())?;
+                    }
+                }
+                for entry in fs::read_dir(self.base.join("data")).into_iter().flatten().flatten() {
+                    if entry.file_name() != "quarantine" {
+                        remove(&entry.path())?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn quarantined(&self) -> usize {
+        fs::read_dir(self.base.join("data/quarantine")).map_or(0, Iterator::count)
+    }
+}
+
+/// For tests: lays out or removes the files under `root` without starting anything.
+pub fn stage(root: &Path, remove_again: Option<Keep>) -> Result<u8, String> {
+    let layout = Layout::new(root);
+    match remove_again {
+        None => layout.write(),
+        Some(keep) => layout.erase(keep),
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(0)
+}
+
+pub fn install() -> Result<u8, String> {
+    if !is_root() {
+        println!("Haltward needs your password to install a background guard.");
+        return with_password(&["--install"]);
+    }
+    let layout = Layout::new(Path::new("/"));
+    stop_services(&layout)?;
+    let started = layout.write().and_then(|()| start_services(&layout));
+    if let Err(error) = started.map_err(|e| e.to_string()).and_then(|()| wait_until_running()) {
+        stop_services(&layout)?;
+        let undone = layout.erase(Keep::Keep);
+        let result =
+            if undone.is_ok() { "What was copied has been removed again." } else { "Some files could not be removed." };
+        return Err(format!("Haltward was not installed: {error}. {result}"));
+    }
+    println!("Haltward is installed and running.\nTo remove it, open \"Uninstall Haltward\" in Applications.\n");
+    // Opening folders takes the guard a moment.
+    std::thread::sleep(Duration::from_secs(3));
+    service::status().map(|_| 0)
+}
+
+pub fn uninstall(choice: Option<Keep>) -> Result<u8, String> {
+    if !is_root() {
+        println!("Haltward needs your password to remove its background guard.");
+        return with_password(match choice {
+            None => &["--uninstall"],
+            Some(Keep::Keep) => &["--uninstall", "--quarantine", "keep"],
+            Some(Keep::Delete) => &["--uninstall", "--quarantine", "delete"],
+        });
+    }
+    let layout = Layout::new(Path::new("/"));
+    let held = layout.quarantined();
+    let keep = match choice {
+        Some(choice) => choice,
+        None if held == 0 => Keep::Delete,
+        None => ask_about_quarantine(held),
+    };
+    // Stops here if the DNS settings cannot be restored, because removing Haltward would cut the connection.
+    stop_services(&layout)?;
+    layout.erase(keep).map_err(|e| format!("Some files could not be removed: {e}"))?;
+    let _ = fs::remove_file(haltward_ipc::SOCKET);
+    println!("Haltward was removed.");
+    if keep == Keep::Keep && held > 0 {
+        println!("Quarantined files are still in {}.", layout.base.join("data/quarantine").display());
+    }
+    Ok(0)
+}
+
+fn ask_about_quarantine(held: usize) -> Keep {
+    if !io::stdin().is_terminal() {
+        return Keep::Keep;
+    }
+    print!("Quarantine holds {held} dangerous file(s). Type \"delete\" to delete them, or press Return to keep them: ");
+    let _ = io::stdout().flush();
+    let mut answer = String::new();
+    let _ = io::stdin().lock().read_line(&mut answer);
+    if answer.trim().eq_ignore_ascii_case("delete") { Keep::Delete } else { Keep::Keep }
+}
+
+pub fn is_root() -> bool {
+    rustix::process::geteuid().is_root()
+}
+
+pub fn with_password(args: &[&str]) -> Result<u8, String> {
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let status = Command::new("/usr/bin/sudo").arg("--").arg(me).args(args).status().map_err(|e| e.to_string())?;
+    Ok(status.code().and_then(|c| u8::try_from(c).ok()).unwrap_or(2))
+}
+
+/// The person at the screen, even when this runs as root.
+fn person() -> Option<u32> {
+    let sudo = std::env::var("SUDO_UID").ok().and_then(|id| id.parse().ok());
+    sudo.or_else(|| fs::metadata("/dev/console").ok().map(|m| m.uid())).filter(|id| *id != 0)
+}
+
+fn stop_services(layout: &Layout) -> Result<(), String> {
+    let quiet = |target: String| {
+        let _ = Command::new("/bin/launchctl").args(["bootout", &target]).output();
+    };
+    quiet(format!("system/{SERVICE}"));
+    let guard = layout.program("haltwardd");
+    if guard.exists() {
+        let output = Command::new(guard).arg("restore-dns").output().map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            let why = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("Nothing was removed, because your DNS settings are not back yet. {}", why.trim()));
+        }
+    }
+    quiet(format!("system/{WATCHDOG}"));
+    if let Some(person) = person() {
+        quiet(format!("gui/{person}/{NOTIFIER}"));
+    }
+    Ok(())
+}
+
+fn start_services(layout: &Layout) -> io::Result<()> {
+    // The watchdog first, so the DNS settings are never changed without it.
+    bootstrap("system", &layout.watchdog)?;
+    bootstrap("system", &layout.service)?;
+    if let Some(person) = person() {
+        // Without a signed-in screen this fails, and the notifier starts at the next sign-in instead.
+        let _ = bootstrap(&format!("gui/{person}"), &layout.notifier);
+    }
+    Ok(())
+}
+
+fn bootstrap(domain: &str, plist: &Path) -> io::Result<()> {
+    let mut result = Ok(());
+    // launchd refuses for a moment while an older copy is still closing.
+    for _ in 0..10 {
+        result = run("/bin/launchctl", &["bootstrap", domain, &plist.to_string_lossy()]);
+        if result.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    result
+}
+
+fn wait_until_running() -> Result<(), String> {
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(20) {
+        let answer = Client::connect(Path::new(haltward_ipc::SOCKET)).and_then(|mut c| c.ask(&Request::Status));
+        if let Ok(Response::Status(status)) = answer
+            && status.guards.iter().all(|g| g.state != GuardState::Failed)
+        {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Err("the background guard did not start".into())
+}
+
+fn run(program: &str, args: &[&str]) -> io::Result<()> {
+    let output = Command::new(program).args(args).output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(io::Error::other(String::from_utf8_lossy(&output.stderr).trim().to_string()))
+}
+
+fn folder(path: &Path) -> io::Result<()> {
+    fs::create_dir_all(path)?;
+    fs::set_permissions(path, Permissions::from_mode(0o755))
+}
+
+fn write(path: &Path, text: &str, mode: u32) -> io::Result<()> {
+    fs::write(path, text)?;
+    fs::set_permissions(path, Permissions::from_mode(mode))
+}
+
+fn remove(path: &Path) -> io::Result<()> {
+    let result = match path.symlink_metadata() {
+        Ok(info) if info.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(error) => Err(error),
+    };
+    result.or_else(|error| if error.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(error) })
+}
+
+fn plist(body: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>{body}\n</dict>\n</plist>\n"
+    )
+}
+
+fn app_plist(id: &str, name: &str, program: &str) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    plist(&format!(
+        "\n  <key>CFBundleIdentifier</key><string>{id}</string>\n  <key>CFBundleName</key><string>{name}</string>\n  <key>CFBundleExecutable</key><string>{program}</string>\n  <key>CFBundlePackageType</key><string>APPL</string>\n  <key>CFBundleShortVersionString</key><string>{version}</string>\n  <key>LSUIElement</key><true/>"
+    ))
+}
+
+fn launch_plist(label: &str, command: &[&str], extra: &str) -> String {
+    let escape = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let command: String = command.iter().map(|part| format!("<string>{}</string>", escape(part))).collect();
+    plist(&format!(
+        "\n  <key>Label</key><string>{label}</string>\n  <key>ProgramArguments</key><array>{command}</array>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><true/>{extra}"
+    ))
+}
+
+const UNINSTALLER: &str = r#"#!/bin/sh
+exec /usr/bin/osascript <<'SCRIPT'
+display dialog "Remove Haltward from this Mac? Your computer will no longer be watched. Quarantined files are kept." buttons {"Cancel", "Remove"} default button "Cancel" cancel button "Cancel" with title "Uninstall Haltward"
+do shell script "'/Library/Application Support/Haltward/Haltward Guard.app/Contents/MacOS/haltward' --uninstall --quarantine keep" with administrator privileges
+display dialog "Haltward was removed." buttons {"OK"} default button "OK" with title "Uninstall Haltward"
+SCRIPT
+"#;

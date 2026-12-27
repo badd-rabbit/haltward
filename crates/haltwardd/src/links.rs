@@ -1,0 +1,155 @@
+//! Runs the DNS guard, and steps aside whenever it could get in the way.
+
+use crate::{lock, messages, service::Service};
+use haltward_dns::{FileNetwork, Health, LOCAL, Network, Resolver, State, Takeover, is_alive};
+use haltward_ipc::GuardState;
+use haltward_platform::SystemNetwork;
+use std::io;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+const LOOK_EVERY: Duration = Duration::from_secs(5);
+const STEP_ASIDE: Duration = Duration::from_secs(60);
+/// Always blocked, so anyone can see the guard work without visiting a bad website.
+const PRACTICE_SITE: &str = "blocked.haltward.invalid";
+
+/// Where the DNS settings live: the real computer, or a file in tests.
+#[derive(Clone)]
+pub struct Links {
+    pub listen: SocketAddr,
+    pub pretend: Option<PathBuf>,
+}
+
+impl Links {
+    pub fn installed() -> Self {
+        Self { listen: SocketAddr::new(LOCAL.parse().unwrap_or([127, 0, 0, 1].into()), 53), pretend: None }
+    }
+
+    fn takeover(&self, data: &Path) -> Takeover<Box<dyn Network>> {
+        let network: Box<dyn Network> = match &self.pretend {
+            Some(file) => Box::new(FileNetwork(file.clone())),
+            None => Box::new(SystemNetwork),
+        };
+        Takeover::new(network, data)
+    }
+
+    /// Puts the DNS settings back. Returns how many connections could not be reached.
+    pub fn restore(&self, data: &Path) -> io::Result<usize> {
+        self.takeover(data).restore()
+    }
+
+    /// Runs as its own program, so it survives when the service does not.
+    pub fn watch_over(&self, data: &Path) -> ! {
+        let takeover = self.takeover(data);
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            // Ask twice, because one lost answer is not a crash.
+            if takeover.is_active() && !is_alive(self.listen) {
+                std::thread::sleep(Duration::from_millis(500));
+                if !is_alive(self.listen) {
+                    match takeover.restore() {
+                        Ok(_) => eprintln!("The service stopped answering, so the DNS settings were restored."),
+                        Err(error) => eprintln!("The DNS settings could not be restored yet: {error}"),
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Service {
+    pub fn guard_links(self: &Arc<Self>, links: &Links) {
+        let mut takeover = links.takeover(&self.data);
+        let mut resolver = None;
+        let mut not_before = Instant::now();
+        loop {
+            let wait = if !lock(&self.settings).links {
+                self.step_aside(&takeover, "It is turned off. Turn it on with `haltward links on`.");
+                LOOK_EVERY
+            } else if Instant::now() < not_before {
+                LOOK_EVERY
+            } else {
+                if resolver.is_none() {
+                    resolver = self.start_resolver(links.listen);
+                }
+                match &resolver {
+                    None => {
+                        self.step_aside(&takeover, "Another app on this Mac already handles website lookups.");
+                        STEP_ASIDE
+                    }
+                    Some(running) if running.health() == Health::Failing => {
+                        running.forget_failures();
+                        self.step_aside(&takeover, NO_ANSWER);
+                        not_before = Instant::now() + STEP_ASIDE;
+                        LOOK_EVERY
+                    }
+                    Some(running) => {
+                        self.follow_network(&mut takeover, running);
+                        LOOK_EVERY
+                    }
+                }
+            };
+            // Wakes early when someone changes a setting.
+            std::thread::park_timeout(wait);
+        }
+    }
+
+    fn follow_network(&self, takeover: &mut Takeover<Box<dyn Network>>, resolver: &Resolver) {
+        let step = takeover.step(|servers, check| {
+            resolver.use_upstreams(servers);
+            !check || (resolver.can_reach_upstream() && !self.stopping.load(Ordering::SeqCst))
+        });
+        let (state, detail) = match step {
+            Ok(State::On) => (GuardState::On, "Checking the websites every app opens.".into()),
+            Ok(State::Offline) => (GuardState::On, "Waiting for a connection.".into()),
+            Ok(State::Vpn) => (GuardState::Paused, "Your VPN handles website lookups right now.".into()),
+            Ok(State::OtherResolver) => {
+                (GuardState::Paused, "Another app on this Mac already handles website lookups.".into())
+            }
+            Ok(State::NoAnswer) => (GuardState::Paused, NO_ANSWER.into()),
+            Ok(State::Contested) => {
+                (GuardState::Paused, "Another app keeps changing the DNS settings, so Haltward left them alone.".into())
+            }
+            Err(error) => (GuardState::Failed, format!("The DNS settings could not be changed. {error}")),
+        };
+        self.show_links(state, detail);
+    }
+
+    fn step_aside(&self, takeover: &Takeover<Box<dyn Network>>, why: &str) {
+        match if takeover.is_active() { takeover.restore() } else { Ok(0) } {
+            Ok(_) => self.show_links(GuardState::Paused, why.into()),
+            Err(error) => {
+                self.show_links(GuardState::Failed, format!("The DNS settings could not be restored. {error}"));
+            }
+        }
+    }
+
+    fn show_links(&self, state: GuardState, detail: String) {
+        let mut guard = lock(&self.links);
+        (guard.state, guard.detail) = (state, detail);
+    }
+
+    fn start_resolver(self: &Arc<Self>, listen: SocketAddr) -> Option<Resolver> {
+        let service = Arc::clone(self);
+        let blocks = move |site: &str| {
+            let blocked = site == PRACTICE_SITE || (service.threats.blocks(site) && !service.site_is_allowed(site));
+            if blocked {
+                service.note_blocked_site(site);
+            }
+            blocked
+        };
+        Resolver::start(listen, Box::new(blocks)).inspect_err(|error| eprintln!("Links guard: {error}")).ok()
+    }
+
+    fn note_blocked_site(&self, site: &str) {
+        let event = messages::site_blocked(site, crate::service::person(None));
+        if self.is_news(format!("site {site}"), Duration::from_secs(600)) {
+            self.record(&event, true);
+        }
+    }
+}
+
+const NO_ANSWER: &str = "Your network's usual DNS does not answer, so Haltward is keeping out of the way.";

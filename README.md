@@ -1,0 +1,198 @@
+# Haltward
+
+Haltward sits quietly in the background and steps in when something on your computer looks dangerous: a file you shouldn't open, a website that steals passwords, or a command that a fake "prove you're human" page talked you into pasting.
+
+When it stops something, it tells you in one or two plain sentences. No scores, no scary red dashboards.
+
+It's free, it's open source, and there's no account. It doesn't send your files, commands or browsing anywhere. The only thing it does online by itself is download its threat list once a day.
+
+## Before you rely on it
+
+This is an early version, so here's where it honestly stands.
+
+The background guard works on **Mac only** for now. On **Windows and Linux** you can build Haltward and check files and commands by hand, but nothing watches your computer for you yet, and I haven't tried it on a real machine of either kind.
+
+It also isn't a replacement for your antivirus. Keep that switched on.
+
+[What works and where it was tested](docs/STATUS.md) is kept up to date.
+
+## What it does on a Mac
+
+- **Commands.** It notices programs as they start and stops the ones that follow a known attack pattern, like downloading something hidden and running it straight away.
+- **Files.** It checks new files in places like Downloads and Desktop. Exact copies of known malware get locked away, and you can get them back if it was a mistake.
+- **Links.** It checks website names for every app and refuses the ones on a list of about 375,000 phishing sites. If Haltward ever crashes, a second small program puts your internet settings back within a few seconds.
+
+If it's only suspicious and not sure, it tells you and leaves the decision to you.
+
+## Install on a Mac
+
+There's no download-and-double-click version yet, so you'll build it yourself. It's mostly waiting. You need about 3 GB of free space.
+
+**1. Get Apple's command line tools.** If you already have them, this just says so.
+
+```bash
+xcode-select --install
+```
+
+**2. Get Rust**, the language Haltward is written in. Accept the default choice, then open a new Terminal window.
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+**3. Download and build Haltward.**
+
+```bash
+git clone https://github.com/badd-rabbit/haltward.git
+cd haltward
+cargo build --release --workspace
+```
+
+**4. See what it would do, without changing anything.** Press Control-C when you've seen enough.
+
+```bash
+./target/release/haltward --try
+```
+
+**5. Install it.** It asks for your Mac password, because a guard needs more access than a normal app.
+
+```bash
+./target/release/haltward --install
+```
+
+**6. Let it see your Downloads and Desktop.** macOS blocks this until you say yes:
+
+1. Open System Settings > Privacy & Security > Full Disk Access.
+2. Click **+**, press Command-Shift-G and paste `/Library/Application Support/Haltward/Haltward Guard.app`
+3. Switch on Haltward Guard.
+
+**7. Check that it's working.**
+
+```bash
+haltward status
+```
+
+You can also try a made-up website that Haltward always blocks. The command should fail, and you should get a notification:
+
+```bash
+ping -c 1 blocked.haltward.invalid
+```
+
+The notification shows up under the name "Script Editor" for now. That's normal.
+
+## Install on Windows
+
+You get the manual checks here, not the background guard.
+
+**1.** Install the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) and pick "Desktop development with C++".
+
+**2.** Install Git and Rust from PowerShell, then open a new window:
+
+```powershell
+winget install Git.Git
+winget install Rustlang.Rustup
+```
+
+**3.** Download and build Haltward:
+
+```powershell
+git clone https://github.com/badd-rabbit/haltward.git
+cd haltward
+cargo install --locked --path crates/haltward-cli
+```
+
+**4.** Try it:
+
+```powershell
+haltward scan $HOME\Downloads
+```
+
+## Install on Linux
+
+Same as Windows: manual checks only.
+
+**1.** Install a C compiler, Git and curl. On Ubuntu or Debian:
+
+```bash
+sudo apt install build-essential git curl
+```
+
+On Fedora:
+
+```bash
+sudo dnf install gcc git curl
+```
+
+**2.** Install Rust, then open a new terminal:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+**3.** Download and build Haltward:
+
+```bash
+git clone https://github.com/badd-rabbit/haltward.git
+cd haltward
+cargo install --locked --path crates/haltward-cli
+```
+
+**4.** Try it:
+
+```bash
+haltward scan ~/Downloads
+```
+
+The manual scan uses the built-in checks only, so on Windows and Linux it won't recognise much real malware yet. The command check is the more useful half.
+
+## Everyday use
+
+These work everywhere:
+
+| Type this | To |
+|---|---|
+| `haltward scan PATH` | Check a file or folder |
+| `haltward check-command "COMMAND"` | Ask about a command before you run it. It won't be run |
+| `haltward --try` | Watch in preview mode, changing nothing |
+
+These need the Mac guard:
+
+| Type this | To |
+|---|---|
+| `haltward status` | See what's switched on |
+| `haltward history` | See what it found and did |
+| `haltward quarantine` | List locked-away files. Add `restore NUMBER` or `delete NUMBER` |
+| `haltward links allow example.com` | Stop blocking a website |
+| `haltward links off` | Pause link checking. `on` brings it back |
+
+## Updating and removing
+
+To update on a Mac, run this in the `haltward` folder:
+
+```bash
+git pull && cargo build --release --workspace && ./target/release/haltward --install
+```
+
+macOS may ask for Full Disk Access again afterwards. On Windows and Linux, run `git pull` and repeat the `cargo install` line.
+
+To remove it from a Mac, open "Uninstall Haltward" in Applications, or run `haltward --uninstall`. Your internet settings go back to how they were. On Windows and Linux, run `cargo uninstall haltward-cli`.
+
+## If something goes wrong
+
+**A website won't open.** Run `haltward history` to see if Haltward blocked it. If you're sure it's safe, run `haltward links allow` followed by the website name.
+
+**Nothing opens at all.** Run `haltward links off`. If that doesn't help, open System Settings > Network, choose your connection, then Details > DNS, and remove `127.0.0.1` if it's there.
+
+**It stopped something harmless.** Sorry about that. Please open an issue with the line from `haltward history`. Those reports are the most useful ones.
+
+## What it can't do
+
+Haltward looks at website names, so it can't spot one bad page on a good site. Browsers and VPNs that do their own private lookups skip the link check. A very fast command can finish before Haltward gets to it. The [threat model](docs/THREAT-MODEL.md) has the full list.
+
+## Thanks
+
+The threat list is built from [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database) (MIT) and [signature-base](https://github.com/Neo23x0/signature-base) by Florian Roth and others (Detection Rule License 1.1). Their licences are in [rules/licences](rules/licences).
+
+## Helping out
+
+Start with [AGENTS.md](AGENTS.md). It explains the project to people and AI helpers alike. Haltward is licensed under [Apache-2.0](LICENSE).

@@ -1,0 +1,31 @@
+name: Threat list
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: threat-pack
+jobs:
+  build:
+    # A Mac, so the list is also checked against a Mac's own programs.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo build --release --locked -p haltward-pack
+      - name: Build and sign
+        env:
+          HALTWARD_PACK_KEY: ${{ secrets.HALTWARD_PACK_KEY }}
+        run: >
+          ./target/release/haltward-pack build --work work --out threats.pack
+          --harmless /usr/bin --harmless /bin --harmless /usr/libexec --harmless /opt/homebrew/bin
+          --harmless crates --harmless docs
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view threats --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create threats --repo "$GITHUB_REPOSITORY" --prerelease --title "Threat list" --notes "Rebuilt every day. Haltward downloads it by itself."
+          gh release upload threats threats.pack --clobber --repo "$GITHUB_REPOSITORY"

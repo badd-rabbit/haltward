@@ -1,0 +1,13 @@
+# Quarantine
+
+**Purpose:** hold dangerous files safely. **Status:** done on macOS, untried as root. **Related:** [status](../STATUS.md), [files](files.md), [service](service.md)
+
+**Code and tests:** `crates/haltwardd/src/quarantine.rs`
+
+- A file is moved to an admin-only folder, loses its permission to run, and its old path, owner and fingerprint are recorded.
+- The service runs as root in folders other people control. So it refuses links at every step, checks the fingerprint again, and confirms after the move that it holds the same file. A changed file is left alone and checked again.
+- **Restore** puts the file back unchanged and never replaces another file. It needs an admin password, because the same file is then trusted in that place. A changed or copied version is not trusted.
+- **Delete** is for the file's owner or an admin.
+- Uninstalling asks what to do with quarantined files, and keeps them when nobody can answer.
+
+**Limits:** a program that already has the file open can keep reading it. If the file has a second name (hard link), only the found name is moved, though the file also loses its permission to run under the other.
