@@ -30,4 +30,5 @@
 - The window never runs as admin. The terminal app does only for `--install`, `--uninstall`, `quarantine restore` and `links`.
 - Installed programs are written as new files, never cloned, so they belong to the administrator. A service that runs as root must not be a file its user can change.
 - The watchdog is a second process, because a crashed service cannot clean up after itself.
-- A root service cannot show notifications, so a small notifier runs in each person's session and listens to the service.
+- A root service cannot show notifications, so a small helper runs in each person's session and listens to the service.
+- On macOS the same helper opens new files in Downloads and Desktop and passes them, already open, to the service. It judges nothing. The service trusts nothing it says, takes the owner from the socket, and fingerprints its own copy before the helper deletes the original. See [why](decisions/0003-private-folders-on-macos.md). On Windows and Linux the service has full access and needs no such helper.

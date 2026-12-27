@@ -27,7 +27,10 @@ pub enum Keep {
 /// Every path Haltward creates. `root` is `/`, or a test folder.
 struct Layout {
     base: PathBuf,
+    /// The guard. Runs as root.
     app: PathBuf,
+    /// Runs in each person's account. An app of its own, so macOS can ask about it by name.
+    helper: PathBuf,
     service: PathBuf,
     watchdog: PathBuf,
     notifier: PathBuf,
@@ -40,6 +43,7 @@ impl Layout {
         let base = root.join("Library/Application Support/Haltward");
         Self {
             app: base.join("Haltward Guard.app"),
+            helper: base.join("Haltward.app"),
             base,
             service: root.join(format!("Library/LaunchDaemons/{SERVICE}.plist")),
             watchdog: root.join(format!("Library/LaunchDaemons/{WATCHDOG}.plist")),
@@ -49,13 +53,22 @@ impl Layout {
         }
     }
 
-    fn program(&self, name: &str) -> PathBuf {
-        self.app.join("Contents/MacOS").join(name)
+    fn guard(&self) -> PathBuf {
+        self.app.join("Contents/MacOS/haltwardd")
+    }
+
+    fn cli(&self) -> PathBuf {
+        self.helper.join("Contents/MacOS/haltward")
     }
 
     fn write(&self) -> io::Result<()> {
         let here = std::env::current_exe()?.canonicalize()?;
-        let guard = here.with_file_name("haltwardd");
+        // When the installed copy installs itself again, the other files are inside the guard.
+        let find = |name: &str, installed: PathBuf| {
+            Some(here.with_file_name(name)).filter(|file| file.is_file()).unwrap_or(installed)
+        };
+        let guard = find("haltwardd", self.guard());
+        let list = find("threats.pack", self.app.join("Contents/Resources/threats.pack"));
         if !guard.is_file() {
             return Err(io::Error::other(format!("{} is missing. Build it first", guard.display())));
         }
@@ -64,31 +77,33 @@ impl Layout {
         let fresh = self.base.join("new.app");
         remove(&fresh)?;
         folder(&fresh.join("Contents/MacOS"))?;
-        write(&fresh.join("Contents/Info.plist"), app_plist(SERVICE, "Haltward Guard", "haltwardd"), 0o644)?;
+        write(&fresh.join("Contents/Info.plist"), app_plist(SERVICE, "Haltward Guard", "haltwardd", ""), 0o644)?;
         icon(&fresh, include_bytes!("../assets/haltward.icns"))?;
-        for (from, name) in [(&guard, "haltwardd"), (&here, "haltward")] {
-            let to = fresh.join("Contents/MacOS").join(name);
-            copy(from, &to)?;
-            fs::set_permissions(&to, Permissions::from_mode(0o755))?;
-        }
+        copy(&guard, &fresh.join("Contents/MacOS/haltwardd"), 0o755)?;
         // Everything still works without the list, just with fewer things to recognise.
-        let list = here.with_file_name("threats.pack");
         if list.is_file() {
-            let to = fresh.join("Contents/Resources/threats.pack");
-            copy(&list, &to)?;
-            fs::set_permissions(&to, Permissions::from_mode(0o644))?;
+            copy(&list, &fresh.join("Contents/Resources/threats.pack"), 0o644)?;
         } else {
             println!("The threat list is not included here. Haltward downloads it when it can.");
         }
-        run("/usr/bin/codesign", &["--force", "--sign", "-", "--deep", &fresh.to_string_lossy()])?;
-        remove(&self.app)?;
-        fs::rename(&fresh, &self.app)?;
+        // Both are ready before either is replaced, because this program can be inside one of them.
+        let fresh_helper = self.base.join("new-helper.app");
+        remove(&fresh_helper)?;
+        folder(&fresh_helper.join("Contents/MacOS"))?;
+        write(&fresh_helper.join("Contents/Info.plist"), app_plist(NOTIFIER, "Haltward", "haltward", REASONS), 0o644)?;
+        icon(&fresh_helper, include_bytes!("../assets/haltward.icns"))?;
+        copy(&here, &fresh_helper.join("Contents/MacOS/haltward"), 0o755)?;
+        for (fresh, place) in [(&fresh, &self.app), (&fresh_helper, &self.helper)] {
+            run("/usr/bin/codesign", &["--force", "--sign", "-", "--deep", &fresh.to_string_lossy()])?;
+            remove(place)?;
+            fs::rename(fresh, place)?;
+        }
 
         // Built where only root can write, then moved into place in one step.
         let fresh = self.base.join("new-uninstaller.app");
         remove(&fresh)?;
         folder(&fresh.join("Contents/MacOS"))?;
-        let plist = app_plist("org.haltward.uninstaller", "Uninstall Haltward", "uninstall");
+        let plist = app_plist("org.haltward.uninstaller", "Uninstall Haltward", "uninstall", "");
         write(&fresh.join("Contents/Info.plist"), plist, 0o644)?;
         icon(&fresh, include_bytes!("../assets/uninstall.icns"))?;
         write(&fresh.join("Contents/MacOS/uninstall"), UNINSTALLER, 0o755)?;
@@ -99,13 +114,15 @@ impl Layout {
         for path in [&self.service, &self.notifier, &self.link] {
             fs::create_dir_all(path.parent().unwrap_or(&self.base))?;
         }
-        let guard = self.program("haltwardd");
-        let cli = self.program("haltward");
+        let (guard, cli) = (self.guard(), self.cli());
         write(&self.service, launch_plist(SERVICE, &[&guard.to_string_lossy()], ""), 0o644)?;
         write(&self.watchdog, launch_plist(WATCHDOG, &[&guard.to_string_lossy(), "watchdog"], ""), 0o644)?;
         let session = "\n  <key>LimitLoadToSessionType</key><string>Aqua</string>";
         write(&self.notifier, launch_plist(NOTIFIER, &[&cli.to_string_lossy(), "notifier"], session), 0o644)?;
         // Never replace something else that happens to use the name.
+        if self.owns_link() {
+            remove(&self.link)?;
+        }
         if self.link.symlink_metadata().is_err() {
             symlink(&cli, &self.link)?;
         }
@@ -116,7 +133,7 @@ impl Layout {
         for path in [&self.service, &self.watchdog, &self.notifier, &self.uninstaller] {
             remove(path)?;
         }
-        if fs::read_link(&self.link).is_ok_and(|to| to == self.program("haltward")) {
+        if self.owns_link() {
             remove(&self.link)?;
         }
         match keep {
@@ -135,6 +152,11 @@ impl Layout {
                 Ok(())
             }
         }
+    }
+
+    /// Earlier versions kept the program elsewhere in the same folder.
+    fn owns_link(&self) -> bool {
+        fs::read_link(&self.link).is_ok_and(|to| to.starts_with(&self.base))
     }
 
     fn quarantined(&self) -> usize {
@@ -168,7 +190,8 @@ pub fn install() -> Result<u8, String> {
             if undone.is_ok() { "What was copied has been removed again." } else { "Some files could not be removed." };
         return Err(format!("Haltward was not installed: {error}. {result}"));
     }
-    println!("Haltward is installed and running.\nTo remove it, open \"Uninstall Haltward\" in Applications.\n");
+    println!("Haltward is installed and running.\nTo remove it, open \"Uninstall Haltward\" in Applications.");
+    println!("If macOS asks whether Haltward may look in Downloads and Desktop, click Allow.\n");
     // Opening folders takes the guard a moment.
     std::thread::sleep(Duration::from_secs(3));
     service::status().map(|_| 0)
@@ -236,7 +259,7 @@ fn stop_services(layout: &Layout) -> Result<(), String> {
     quiet(format!("system/{SERVICE}"));
     // The installed copy may have been deleted by hand, so fall back to the one next to this program.
     let beside = std::env::current_exe().map(|here| here.with_file_name("haltwardd")).unwrap_or_default();
-    if let Some(guard) = [layout.program("haltwardd"), beside].into_iter().find(|guard| guard.exists()) {
+    if let Some(guard) = [layout.guard(), beside].into_iter().find(|guard| guard.exists()) {
         let output = Command::new(guard).arg("restore-dns").output().map_err(|e| e.to_string())?;
         if !output.status.success() {
             let why = String::from_utf8_lossy(&output.stderr);
@@ -279,7 +302,8 @@ fn wait_until_running() -> Result<(), String> {
     while started.elapsed() < Duration::from_secs(20) {
         let answer = Client::connect(Path::new(haltward_ipc::SOCKET)).and_then(|mut c| c.ask(&Request::Status));
         if let Ok(Response::Status(status)) = answer
-            && status.guards.iter().all(|g| g.state != GuardState::Failed)
+            // Files also waits for the helper, which only starts once someone is signed in.
+            && status.guards.iter().all(|g| g.state != GuardState::Failed || g.name == "Files")
         {
             return Ok(());
         }
@@ -303,8 +327,9 @@ fn folder(path: &Path) -> io::Result<()> {
 
 /// Writes a new file, so it belongs to the administrator. `fs::copy` would keep the owner on macOS, and anyone
 /// able to change these programs could run anything as an administrator.
-fn copy(from: &Path, to: &Path) -> io::Result<()> {
-    io::copy(&mut fs::File::open(from)?, &mut fs::File::create_new(to)?).map(drop)
+fn copy(from: &Path, to: &Path, mode: u32) -> io::Result<()> {
+    io::copy(&mut fs::File::open(from)?, &mut fs::File::create_new(to)?)?;
+    fs::set_permissions(to, Permissions::from_mode(mode))
 }
 
 fn icon(app: &Path, image: &[u8]) -> io::Result<()> {
@@ -332,10 +357,13 @@ fn plist(body: &str) -> String {
     )
 }
 
-fn app_plist(id: &str, name: &str, program: &str) -> String {
+/// What macOS shows when it asks people whether Haltward may look.
+const REASONS: &str = "\n  <key>NSDownloadsFolderUsageDescription</key><string>Haltward checks new downloads for malware.</string>\n  <key>NSDesktopFolderUsageDescription</key><string>Haltward checks new files on your Desktop for malware.</string>";
+
+fn app_plist(id: &str, name: &str, program: &str, extra: &str) -> String {
     let version = env!("CARGO_PKG_VERSION");
     plist(&format!(
-        "\n  <key>CFBundleIdentifier</key><string>{id}</string>\n  <key>CFBundleName</key><string>{name}</string>\n  <key>CFBundleExecutable</key><string>{program}</string>\n  <key>CFBundleIconFile</key><string>icon</string>\n  <key>CFBundlePackageType</key><string>APPL</string>\n  <key>CFBundleShortVersionString</key><string>{version}</string>\n  <key>LSUIElement</key><true/>"
+        "\n  <key>CFBundleIdentifier</key><string>{id}</string>\n  <key>CFBundleName</key><string>{name}</string>\n  <key>CFBundleExecutable</key><string>{program}</string>\n  <key>CFBundleIconFile</key><string>icon</string>\n  <key>CFBundlePackageType</key><string>APPL</string>\n  <key>CFBundleShortVersionString</key><string>{version}</string>\n  <key>LSUIElement</key><true/>{extra}"
     ))
 }
 
@@ -350,7 +378,7 @@ fn launch_plist(label: &str, command: &[&str], extra: &str) -> String {
 const UNINSTALLER: &str = r#"#!/bin/sh
 exec /usr/bin/osascript <<'SCRIPT'
 display dialog "Remove Haltward from this Mac? Your computer will no longer be watched. Quarantined files are kept." buttons {"Cancel", "Remove"} default button "Cancel" cancel button "Cancel" with title "Uninstall Haltward"
-do shell script "'/Library/Application Support/Haltward/Haltward Guard.app/Contents/MacOS/haltward' --uninstall --quarantine keep" with administrator privileges
+do shell script "'/Library/Application Support/Haltward/Haltward.app/Contents/MacOS/haltward' --uninstall --quarantine keep" with administrator privileges
 display dialog "Haltward was removed." buttons {"OK"} default button "OK" with title "Uninstall Haltward"
 SCRIPT
 "#;

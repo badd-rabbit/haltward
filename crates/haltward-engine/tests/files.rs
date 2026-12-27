@@ -109,3 +109,23 @@ fn pack_rules_never_act_and_can_be_muted() {
     assert!(haltward_engine::inspect_rules("include \"/etc/passwd\"").is_err());
     assert_eq!(haltward_engine::inspect_rules(&one).unwrap().len(), 1);
 }
+
+#[cfg(unix)]
+#[test]
+fn an_open_file_is_checked_from_its_start_whatever_its_size() {
+    use std::io::{Seek, SeekFrom};
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::new("rule mark { strings: $a = \"MARK\" condition: $a at 0 }", HashList::default()).unwrap();
+    for size in [10, 65 * 1024 * 1024] {
+        let path = dir.path().join(size.to_string());
+        let mut bytes = vec![7u8; size];
+        bytes[..4].copy_from_slice(b"MARK");
+        fs::write(&path, &bytes).unwrap();
+        let mut file = fs::File::open(&path).unwrap();
+        file.seek(SeekFrom::End(0)).unwrap();
+        let (open, named) = (engine.scan_open(&file).unwrap(), engine.scan_file(&path).unwrap());
+        assert_eq!(open.findings[0].rule, "mark", "{size}");
+        assert_eq!(open.fingerprint, named.fingerprint);
+    }
+    assert!(matches!(engine.scan_open(&fs::File::open(dir.path()).unwrap()), Err(ScanError::NotAFile)));
+}

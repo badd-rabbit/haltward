@@ -31,6 +31,7 @@ fn start() -> Result<(), String> {
             data: PathBuf::new(),
             socket: PathBuf::new(),
             folders: vec![],
+            expects_helper: false,
             links: None,
             threats: Source { key: [0; 32], link: None, bundled: PathBuf::new() },
             only_under: None,
@@ -45,6 +46,7 @@ fn start() -> Result<(), String> {
                 }
                 "--watch" => config.folders.push(value.into()),
                 "--only-under" => config.only_under = Some(value.parse().map_err(|_| USAGE)?),
+                "--expect-helper" => config.expects_helper = value == "yes",
                 "--pretend-network" => pretend = Some(PathBuf::from(value)),
                 "--listen" => listen = Some(value.parse().map_err(|_| USAGE)?),
                 "--pack" => config.threats.bundled = value.into(),

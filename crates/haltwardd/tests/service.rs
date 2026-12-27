@@ -23,12 +23,17 @@ struct Service {
 
 impl Service {
     fn start() -> Self {
+        Self::start_with(&[])
+    }
+    fn start_with(options: &[&str]) -> Self {
         let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-        let dir = tempfile::Builder::new().prefix("hw").tempdir_in("/tmp").unwrap();
+        let dir = tempfile::Builder::new().prefix("hw").tempdir().unwrap();
         let inbox = dir.path().canonicalize().unwrap().join("inbox");
         fs::create_dir(&inbox).unwrap();
-        let mut service = Self { _turn, child: launch(&dir, &inbox), dir, inbox };
-        service.wait();
+        let mut service = Self { _turn, child: launch(&dir, &inbox, options), dir, inbox };
+        if options.is_empty() {
+            service.wait();
+        }
         service
     }
     fn wait(&mut self) {
@@ -63,12 +68,13 @@ impl Drop for Service {
         let _ = self.child.wait();
     }
 }
-fn launch(dir: &tempfile::TempDir, inbox: &std::path::Path) -> Child {
+fn launch(dir: &tempfile::TempDir, inbox: &std::path::Path, options: &[&str]) -> Child {
     Command::new(env!("CARGO_BIN_EXE_haltwardd"))
         .arg("--data")
         .arg(dir.path().join("data"))
         .args(["--only-under", &std::process::id().to_string(), "--watch"])
         .arg(inbox)
+        .args(options)
         .spawn()
         .unwrap()
 }
@@ -149,7 +155,7 @@ fn a_dangerous_file_is_held_restored_and_deleted() {
     let _ = service.child.wait();
     let copy = service.inbox.join("copy.txt");
     fs::write(&copy, eicar()).unwrap();
-    service.child = launch(&service.dir, &service.inbox);
+    service.child = launch(&service.dir, &service.inbox, &[]);
     service.wait();
     let started = Instant::now();
     while copy.exists() && started.elapsed() < Duration::from_secs(5) {
@@ -162,6 +168,89 @@ fn a_dangerous_file_is_held_restored_and_deleted() {
     assert!(matches!(service.ask(&Request::Delete { id: held[0].id.clone() }), Response::Done(_)));
     assert_eq!(service.ask(&Request::Quarantine), Response::Quarantine(vec![]));
     assert!(matches!(service.ask(&Request::Delete { id: "../..".into() }), Response::Error(_)));
+}
+
+fn files(service: &Service) -> haltward_ipc::Guard {
+    let Response::Status(status) = service.ask(&Request::Status) else { panic!() };
+    status.guards.into_iter().find(|g| g.name == "Files").unwrap()
+}
+
+#[test]
+fn the_helper_checks_private_folders_for_the_guard() {
+    let service = Service::start_with(&["--expect-helper", "yes"]);
+    eventually("the service did not start", Duration::from_secs(10), || {
+        Client::connect(&service.socket()).is_ok() && files(&service).detail.contains("not running in your account")
+    });
+    assert_eq!(files(&service).state, GuardState::Failed);
+    let events = service.events();
+
+    let private = service.dir.path().canonicalize().unwrap().join("Downloads");
+    fs::create_dir(&private).unwrap();
+    let old = private.join("old.txt");
+    fs::write(&old, eicar()).unwrap();
+    let (socket, folder) = (service.socket(), private.clone());
+    let helper = std::thread::spawn(move || haltwardd::help(&socket, vec![folder]));
+
+    // Already there when the helper started.
+    let event = next(&events);
+    assert_eq!((event.outcome, event.subject.as_str()), (Outcome::Quarantined, old.to_str().unwrap()));
+    eventually("the file is still there", Duration::from_secs(2), || !old.exists());
+    eventually("the status is wrong", Duration::from_secs(3), || files(&service).state == GuardState::On);
+    assert!(files(&service).detail.contains("Downloads"), "{:?}", files(&service));
+
+    // New, inside a new folder. Ordinary files, and what links lead to, stay.
+    let outside = service.dir.path().join("outside.txt");
+    fs::write(&outside, eicar()).unwrap();
+    std::os::unix::fs::symlink(&outside, private.join("link.txt")).unwrap();
+    fs::write(private.join("fine.txt"), "hello").unwrap();
+    fs::create_dir(private.join("new")).unwrap();
+    let new = private.join("new/bad.txt");
+    fs::write(&new, eicar()).unwrap();
+    assert_eq!(next(&events).subject, new.to_str().unwrap());
+    eventually("the file is still there", Duration::from_secs(2), || !new.exists());
+    assert!(private.join("fine.txt").exists() && outside.exists());
+
+    // Restoring goes through the helper, never replaces anything, and is remembered.
+    let Response::Quarantine(held) = service.ask(&Request::Quarantine) else { panic!() };
+    let item = held.iter().find(|h| h.original == old).unwrap().id.clone();
+    fs::write(&old, "mine").unwrap();
+    let answer = service.ask(&Request::Restore { id: item.clone() });
+    assert!(matches!(&answer, Response::Error(why) if why.contains("another file")), "{answer:?}");
+    assert_eq!(fs::read_to_string(&old).unwrap(), "mine");
+    fs::remove_file(&old).unwrap();
+    let answer = service.ask(&Request::Restore { id: item });
+    assert!(matches!(answer, Response::Done(_)), "{answer:?}");
+    assert_eq!(fs::read_to_string(&old).unwrap(), eicar());
+    let marks = Command::new("/usr/bin/xattr").arg(&old).output().unwrap();
+    assert!(String::from_utf8_lossy(&marks.stdout).contains("com.apple.quarantine"));
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(old.exists(), "a restored file must stay restored");
+
+    drop(service);
+    eventually("the helper did not notice that the guard has gone", Duration::from_secs(5), || helper.is_finished());
+    assert!(helper.join().unwrap().is_err());
+}
+
+#[test]
+fn a_false_helper_cannot_harm_the_guard() {
+    let service = Service::start_with(&["--expect-helper", "yes"]);
+    eventually("the service did not start", Duration::from_secs(10), || Client::connect(&service.socket()).is_ok());
+    for lie in [
+        "nonsense",
+        r#"{"file":{"path":"/tmp/x"}}"#,
+        r#"{"removed":{"error":null}}"#,
+        r#"{"folders":{"access":{"watching":[],"refused":[]}}}"#,
+    ] {
+        let mut stream = UnixStream::connect(service.socket()).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        stream.write_all(b"{\"ask\":\"helper\"}\n").unwrap();
+        let mut answer = [0; 64];
+        assert!(stream.read(&mut answer).unwrap() > 0);
+        stream.write_all(format!("{lie}\n").as_bytes()).unwrap();
+        assert_eq!(stream.read(&mut answer).unwrap_or(0), 0, "{lie}");
+    }
+    assert_eq!(files(&service).state, GuardState::Failed);
+    assert_eq!(service.ask(&Request::Quarantine), Response::Quarantine(vec![]));
 }
 
 #[test]
@@ -218,7 +307,7 @@ fn eventually(what: &str, limit: Duration, check: impl Fn() -> bool) {
 #[test]
 fn bad_websites_are_blocked_and_a_crash_never_leaves_anyone_offline() {
     let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-    let dir = tempfile::Builder::new().prefix("hw").tempdir_in("/tmp").unwrap();
+    let dir = tempfile::Builder::new().prefix("hw").tempdir().unwrap();
     let base = dir.path().to_path_buf();
     let path = |name: &str| base.join(name);
     let secret = [9; 32];

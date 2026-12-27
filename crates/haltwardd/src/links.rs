@@ -99,6 +99,7 @@ fn finish_removal() {
     ] {
         let _ = std::fs::remove_file(left);
     }
+    let _ = std::fs::remove_dir_all("/Library/Application Support/Haltward/Haltward.app");
     let command = Path::new("/usr/local/bin/haltward");
     let ours = std::fs::read_link(command).is_ok_and(|to| to.starts_with("/Library/Application Support/Haltward"));
     if ours && !command.exists() {

@@ -7,7 +7,8 @@
 ## What it does
 
 - Judges each program as it starts. Stops dangerous ones with their children.
-- Checks new files in Downloads, Desktop, `/private/tmp`, `/Users/Shared` and startup folders once they have been quiet for half a second. Files already there are checked when the service starts.
+- Checks new files in Downloads, Desktop, `/private/tmp`, `/Users/Shared` and startup folders once they have been quiet for half a second. Files already there are checked when the service starts. On macOS a helper in each account opens the ones in Downloads and Desktop, see [why](../decisions/0003-private-folders-on-macos.md).
+- New files go first. Files that were already there wait their turn: after each short burst the service rests three times as long, so a full Desktop is checked over minutes or hours instead of slowing the computer. Unchanged files are not checked again until the threat list changes or the service restarts.
 - Checks website names, see the [DNS guard](dns.md).
 - Loads the [threat list](../THREAT-DATA.md) and looks for a newer one every day.
 - Mentions the same uncertain thing at most once in 10 minutes.
@@ -20,17 +21,20 @@ Measured on one Mac with a release build, the full threat list and an almost emp
 
 | Path | Why |
 |---|---|
-| `/Library/Application Support/Haltward/Haltward Guard.app` | The programs. Only root can change this folder |
+| `/Library/Application Support/Haltward/Haltward Guard.app` | The service. Only root can change this folder |
+| `/Library/Application Support/Haltward/Haltward.app` | The `haltward` command, which is also the helper. macOS asks about this app by name |
 | `/Library/Application Support/Haltward/data` | Quarantine, history and restored files |
 | `/Library/LaunchDaemons/org.haltward.guard.plist` | Starts the service |
 | `/Library/LaunchDaemons/org.haltward.watchdog.plist` | Starts the watchdog that restores DNS settings |
-| `/Library/LaunchAgents/org.haltward.notifier.plist` | Starts the notifier for each person |
+| `/Library/LaunchAgents/org.haltward.notifier.plist` | Starts the helper for each person. It shows notifications and checks Downloads and Desktop |
 | `/Applications/Uninstall Haltward.app` | Removes everything after asking for a password |
 | `/usr/local/bin/haltward` | The terminal command, unless something else has that name |
 
 ## Limits
 
-- macOS hides Downloads and Desktop until the owner turns on Full Disk Access for Haltward Guard. `haltward status` says so and gives the steps.
-- Builds are signed without an identity, so macOS may ask for that access again after an update. See [risk checks](../decisions/0002-risk-checks.md).
+- Downloads and Desktop are checked only while their owner is signed in and has clicked Allow. `haltward status` says when that is missing and what to do.
+- After Don't Allow, the helper starts again every minute, because macOS tells only a fresh program that the answer has changed.
+- Builds are signed without an identity, so macOS may ask again after an update. See [risk checks](../decisions/0002-risk-checks.md).
+- After a restart or a new threat list, every file already there is checked again. On one Mac with 72,000 local files on the Desktop, this kept the service busy for over nine minutes before the longer rests were added.
 - Notifications appear under the name Script Editor until the window exists.
-- People added after the service started are covered from the next restart.
+- Startup folders of people added after the service started are covered from the next restart.

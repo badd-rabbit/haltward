@@ -60,16 +60,9 @@ cargo build --release --workspace
 ./target/release/haltward --install
 ```
 
-**6. Let it see your Downloads and Desktop.** macOS blocks this until you say yes:
+**6. Click Allow, twice.** macOS asks whether Haltward may look in your Downloads folder, then your Desktop. That's how it checks new files there.
 
-1. Open System Settings > Privacy & Security > Full Disk Access.
-2. Run this to show Haltward Guard in Finder. You won't find it in Applications, because it isn't an app you open yourself.
-
-   ```bash
-   open -R "/Library/Application Support/Haltward/Haltward Guard.app"
-   ```
-
-3. Drag Haltward Guard from the Finder window into the list, and switch it on.
+Clicked Don't Allow by accident? Open System Settings > Privacy & Security > Files & Folders, find Haltward, and switch both folders on. Give it a minute to notice.
 
 **7. Check that it's working.**
 
@@ -178,7 +171,7 @@ To update on a Mac, run this in the `haltward` folder:
 git pull && cargo build --release --workspace && ./target/release/haltward --install
 ```
 
-macOS may ask for Full Disk Access again afterwards. On Windows and Linux, run `git pull` and repeat the `cargo install` line.
+macOS may ask you to click Allow again afterwards. On Windows and Linux, run `git pull` and repeat the `cargo install` line.
 
 To remove it from a Mac, open "Uninstall Haltward" in Applications, or run `haltward --uninstall`. Your internet settings go back to how they were. On Windows and Linux, run `cargo uninstall haltward-cli`.
 

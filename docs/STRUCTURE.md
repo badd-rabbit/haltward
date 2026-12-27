@@ -1,6 +1,6 @@
 # Structure
 
-**Purpose:** which folder owns what. **Status:** matches the code on 2026-12-27. **Related:** [architecture](ARCHITECTURE.md)
+**Purpose:** which folder owns what. **Status:** matches the code on 2026-12-28. **Related:** [architecture](ARCHITECTURE.md)
 
 | Path | Owns | State |
 |---|---|---|
@@ -10,7 +10,7 @@
 | `rules/yara` | Built-in file rules | Exists |
 | `scripts/check_docs.py` | Keeps these pages consistent | Exists |
 | `spikes` | Throwaway risk checks, never shipped | Exists |
-| `crates/haltwardd` | Background service. `service.rs` decides and acts, `files.rs` watches folders, `links.rs` runs the DNS guard, `threats.rs` loads the threat list, `quarantine.rs`, `history.rs`, `server.rs`, `messages.rs` | Exists, macOS |
+| `crates/haltwardd` | Background service. `service.rs` decides and acts, `files.rs` watches folders, `helper.rs` runs in each person's account, `helpers.rs` is the service's side of it, `handover.rs` passes open files between them, `links.rs` runs the DNS guard, `threats.rs` loads the threat list, `quarantine.rs`, `history.rs`, `server.rs`, `messages.rs` | Exists, macOS |
 | `crates/haltward-ipc` | Messages between the service and everything else | Exists |
 | `crates/haltward-dns` | Local resolver, and taking over and restoring DNS settings | Exists |
 | `crates/haltward-pack` | Threat list format and signature. Its program builds the list | Exists |

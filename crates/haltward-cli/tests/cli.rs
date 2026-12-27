@@ -137,6 +137,7 @@ fn installing_lays_out_valid_files_and_uninstalling_removes_them() {
     };
     let base = root.join("Library/Application Support/Haltward");
     let app = base.join("Haltward Guard.app");
+    let helper = base.join("Haltward.app");
     let uninstaller = root.join("Applications/Uninstall Haltward.app");
     let link = root.join("usr/local/bin/haltward");
     let services = [
@@ -147,26 +148,39 @@ fn installing_lays_out_valid_files_and_uninstalling_removes_them() {
 
     // Installing twice is an upgrade.
     run(&["--install"]);
+    // An earlier version kept the program inside the guard.
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(app.join("Contents/MacOS/haltward"), &link).unwrap();
     run(&["--install"]);
+    assert_eq!(std::fs::read_link(&link).unwrap(), helper.join("Contents/MacOS/haltward"));
     for plist in [
         root.join(services[0]),
         root.join(services[1]),
         root.join(services[2]),
         app.join("Contents/Info.plist"),
+        helper.join("Contents/Info.plist"),
         uninstaller.join("Contents/Info.plist"),
     ] {
         works("/usr/bin/plutil", &["-lint"], &plist);
     }
     works("/usr/bin/codesign", &["--verify", "--strict"], &app);
-    for bundle in [&app, &uninstaller] {
+    works("/usr/bin/codesign", &["--verify", "--strict"], &helper);
+    let plist = std::fs::read_to_string(helper.join("Contents/Info.plist")).unwrap();
+    assert!(plist.contains("NSDownloadsFolderUsageDescription") && plist.contains("NSDesktopFolderUsageDescription"));
+    let agent = std::fs::read_to_string(root.join(services[2])).unwrap();
+    assert!(agent.contains("Haltward.app/Contents/MacOS/haltward<"), "macOS asks about the app that is started");
+    for bundle in [&app, &helper, &uninstaller] {
         let icon = bundle.join("Contents/Resources/icon.icns");
         works("/usr/bin/sips", &["-g", "pixelWidth"], &icon);
         assert!(std::fs::read(&icon).unwrap().starts_with(b"icns"));
         let plist = std::fs::read_to_string(bundle.join("Contents/Info.plist")).unwrap();
         assert!(plist.contains("<key>CFBundleIconFile</key><string>icon</string>"));
     }
-    for file in ["MacOS/haltward", "MacOS/haltwardd", "Resources/threats.pack"] {
-        let file = app.join("Contents").join(file);
+    for file in [
+        helper.join("Contents/MacOS/haltward"),
+        app.join("Contents/MacOS/haltwardd"),
+        app.join("Contents/Resources/threats.pack"),
+    ] {
         assert!(file.exists());
         let marks = Command::new("/usr/bin/xattr").arg(&file).output().unwrap();
         assert!(!text(&marks).contains("org.haltward.test"), "{} is a clone, so it keeps its owner", file.display());
@@ -182,6 +196,7 @@ fn installing_lays_out_valid_files_and_uninstalling_removes_them() {
     assert!(held.exists());
     for gone in [
         &app,
+        &helper,
         &uninstaller,
         &base.join("data/history.jsonl"),
         &root.join(services[0]),

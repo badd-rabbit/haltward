@@ -13,6 +13,7 @@ haltward-engine = { path = "crates/haltward-engine" }
 haltward-dns = { path = "crates/haltward-dns" }
 haltward-ipc = { path = "crates/haltward-ipc" }
 haltward-pack = { path = "crates/haltward-pack" }
+haltwardd = { path = "crates/haltwardd" }
 haltward-platform = { path = "crates/haltward-platform" }
 
 [workspace.lints.rust]

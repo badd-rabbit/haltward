@@ -10,4 +10,6 @@ Each file is compared with known fingerprints (SHA-256) and YARA rules. A rule l
 - Files over 64 MB are read in pieces. Each check stops after 30 seconds.
 - Anything skipped or unreadable is reported as not checked.
 
+On macOS, new files in Downloads and Desktop reach the service through a [helper](../decisions/0003-private-folders-on-macos.md). On Windows and Linux the service will read them itself.
+
 **Limits:** `haltward scan` recognises only the EICAR test file, because it does not use the threat list yet. The service does. Archives are not opened. Matches with rules from the list only notify.

@@ -30,7 +30,7 @@ Run by the owner on 2026-12-27 with `spikes/dns/check.sh`, on Wi-Fi that uses th
 
 ## (c) Free signing on macOS: identity is stable
 
-Two different builds signed with one self-signed certificate share one identity. Ad-hoc builds do not. Still to confirm by hand: that Full Disk Access survives an update.
+Two different builds signed with one self-signed certificate share one identity. Ad-hoc builds do not. Full Disk Access is no longer needed, see [0003](0003-private-folders-on-macos.md). Still to confirm by hand: that the folder permission survives an update.
 
 ## (d) Squircles: work
 

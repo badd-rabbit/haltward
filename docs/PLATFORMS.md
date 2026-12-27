@@ -6,6 +6,7 @@
 |---|---|---|---|
 | New programs | List numbers every 25 ms, read details of new ones | ETW kernel-process events | netlink process events |
 | New files | FSEvents | ReadDirectoryChanges | inotify |
+| Downloads and Desktop | [A helper in each account](decisions/0003-private-folders-on-macos.md), after the person clicks Allow | The service, with full access | The service, with full access |
 | DNS | Loopback resolver, `networksetup` | Loopback resolver | systemd-resolved or NetworkManager |
 | Service | launchd | Windows Service | systemd |
 | Uninstall | "Uninstall Haltward" app | Settings > Apps | Package manager |

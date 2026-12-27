@@ -29,6 +29,8 @@ pub enum Request {
     AllowSite {
         site: String,
     },
+    /// Continue as the helper in this account, which hands over files from private folders.
+    Helper,
     /// Keep the connection open and send each new event.
     Watch,
 }
@@ -105,6 +107,9 @@ pub struct Held {
     pub user: u32,
     pub group: u32,
     pub mode: u32,
+    /// Came from the helper in someone's account, which also has to put it back.
+    #[serde(default)]
+    pub helper: bool,
 }
 
 #[derive(Debug, thiserror::Error)]

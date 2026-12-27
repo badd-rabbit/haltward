@@ -2,6 +2,9 @@
 #![cfg(target_os = "macos")]
 
 mod files;
+mod handover;
+mod helper;
+mod helpers;
 mod history;
 mod links;
 mod messages;
@@ -10,6 +13,7 @@ mod server;
 mod service;
 mod threats;
 
+pub use helper::help;
 pub use links::Links;
 pub use service::{Config, run};
 pub use threats::Source;

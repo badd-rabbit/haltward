@@ -1,10 +1,14 @@
 //! Watches folders and hands over each file once it has stopped changing.
+//! On macOS this runs in two places: the guard watches shared folders, and the helper in each person's
+//! account watches the folders that macOS keeps private.
 
-use haltward_engine::{Engine, Report, ScanError};
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify::event::ModifyKind;
+use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::{self, Metadata};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
@@ -15,118 +19,181 @@ const PATIENCE: Duration = Duration::from_secs(30);
 const RECHECK: Duration = Duration::from_secs(30);
 /// Files that were already there are checked in short bursts, so the computer stays quick.
 const BURST: Duration = Duration::from_millis(30);
+/// After each burst, rest this many times as long as it took.
+const REST: u32 = 3;
+const LONGEST_REST: Duration = Duration::from_secs(30);
+/// Enough for a very full Desktop, in about 50 MB.
+const MOST_REMEMBERED: usize = 500_000;
 const MOST_WAITING: usize = 10_000;
 
-pub struct FileGuard {
+pub struct Folders {
     folders: Vec<PathBuf>,
-    ignore: PathBuf,
+    /// The quarantine, whose files are already dealt with.
+    ignore: Option<PathBuf>,
     watcher: RecommendedWatcher,
     watched: HashSet<PathBuf>,
     changes: Receiver<notify::Result<notify::Event>>,
+    waiting: HashMap<PathBuf, (Instant, Instant)>,
+    /// Files that just arrived. They go before the backlog.
+    fresh: VecDeque<PathBuf>,
+    /// Files that were already there.
+    backlog: VecDeque<PathBuf>,
+    /// When the current burst of the backlog began.
+    burst: Option<Instant>,
+    rest_until: Instant,
+    /// Files already checked, and how they looked then.
+    checked: HashMap<(u64, u64), Look>,
+    looked: Option<Instant>,
+    access: Access,
 }
 
-/// Folders the guard can and cannot see.
-#[derive(Default, Clone, Debug, PartialEq, Eq)]
+/// Size and time of the last change of any kind. Programs cannot set that time themselves.
+#[derive(PartialEq, Eq)]
+struct Look(u64, i64, i64);
+
+/// Folders that can and cannot be seen.
+#[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Access {
     pub watching: Vec<PathBuf>,
     pub refused: Vec<PathBuf>,
 }
 
-impl FileGuard {
-    pub fn new(folders: Vec<PathBuf>, ignore: PathBuf) -> notify::Result<Self> {
+impl Folders {
+    pub fn new(folders: Vec<PathBuf>, ignore: Option<PathBuf>) -> notify::Result<Self> {
         let (sender, changes) = channel();
         let watcher = notify::recommended_watcher(move |event| {
             let _ = sender.send(event);
         })?;
-        Ok(Self { folders, ignore, watcher, watched: HashSet::new(), changes })
+        Ok(Self {
+            folders,
+            ignore,
+            watcher,
+            watched: HashSet::new(),
+            changes,
+            waiting: HashMap::new(),
+            fresh: VecDeque::new(),
+            backlog: VecDeque::new(),
+            burst: None,
+            rest_until: Instant::now(),
+            checked: HashMap::new(),
+            looked: None,
+            access: Access::default(),
+        })
     }
 
-    /// Runs until the service ends.
-    pub fn run(
-        mut self,
-        engine: impl Fn() -> Arc<Engine>,
-        mut on_access: impl FnMut(Access),
-        mut on_file: impl FnMut(&Path, Result<Report, ScanError>),
-    ) {
-        let mut waiting: HashMap<PathBuf, (Instant, Instant)> = HashMap::new();
-        let mut looked = Instant::now();
-        // Check what arrived while the service was off.
-        let mut backlog: VecDeque<PathBuf> = self.watch_folders(&mut on_access).into();
-        let mut current = engine();
+    pub fn access(&self) -> &Access {
+        &self.access
+    }
+
+    /// Looks at every file again, for example because a new threat list may recognise more.
+    pub fn check_again(&mut self) {
+        self.checked.clear();
+        self.look_everywhere();
+    }
+
+    /// Finds files that are new or changed since they were checked.
+    fn look_everywhere(&mut self) {
+        self.backlog = self.watched.iter().cloned().collect();
+    }
+
+    /// The next file to check, or nothing after a short wait.
+    pub fn next(&mut self) -> Option<PathBuf> {
         loop {
-            let latest = engine();
-            if !Arc::ptr_eq(&current, &latest) {
-                // A new threat list may recognise files that passed before.
-                current = latest;
-                backlog = self.watched.iter().cloned().collect();
-            }
-            let burst = Instant::now();
-            while burst.elapsed() < BURST
-                && let Some(path) = backlog.pop_front()
+            let (path, is_fresh) = if let Some(path) = self.fresh.pop_front() {
+                (path, true)
+            } else if self.may_do_backlog()
+                && let Some(path) = self.backlog.pop_front()
             {
-                let is_folder = std::fs::symlink_metadata(&path).is_ok_and(|info| info.is_dir());
-                if !is_folder {
-                    self.check(&current, &path, &mut on_file);
-                } else if !path.starts_with(&self.ignore) {
-                    backlog.extend(std::fs::read_dir(&path).into_iter().flatten().flatten().map(|e| e.path()));
-                }
+                (path, false)
+            } else {
+                break;
+            };
+            if self.ignore.as_ref().is_some_and(|ignore| path.starts_with(ignore)) {
+                continue;
             }
-            match self.changes.recv_timeout(Duration::from_millis(100)) {
-                Ok(Ok(event)) => {
-                    if event.need_rescan() || waiting.len() > MOST_WAITING {
-                        // The system dropped some changes, so look at everything.
-                        waiting.clear();
-                        backlog = self.watched.iter().cloned().collect();
-                        continue;
-                    }
-                    if !matches!(event.kind, notify::EventKind::Remove(_) | notify::EventKind::Access(_)) {
-                        let now = Instant::now();
-                        for path in event.paths.into_iter().filter(|p| !p.starts_with(&self.ignore)) {
-                            waiting.entry(path).and_modify(|(_, last)| *last = now).or_insert((now, now));
-                        }
-                    }
-                }
-                Ok(Err(_)) | Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-            let ready: Vec<PathBuf> = waiting
-                .iter()
-                .filter(|(_, (first, last))| last.elapsed() >= QUIET || first.elapsed() >= PATIENCE)
-                .map(|(path, _)| path.clone())
-                .collect();
-            for path in ready {
-                waiting.remove(&path);
-                self.check(&current, &path, &mut on_file);
-            }
-            if looked.elapsed() >= RECHECK {
-                looked = Instant::now();
-                backlog.extend(self.watch_folders(&mut on_access));
+            // Links are skipped: what they lead to is checked in its own place.
+            let Ok(info) = fs::symlink_metadata(&path) else { continue };
+            if info.is_dir() {
+                let inside = fs::read_dir(&path).into_iter().flatten().flatten().map(|entry| entry.path());
+                if is_fresh { self.fresh.extend(inside) } else { self.backlog.extend(inside) }
+            } else if info.is_file() && self.is_changed(&info) {
+                return Some(path);
             }
         }
+        self.wait();
+        None
     }
 
-    fn check(&self, engine: &Engine, path: &Path, on_file: &mut impl FnMut(&Path, Result<Report, ScanError>)) {
-        // Already gone, or a link to something that is checked in its own place.
-        let Ok(info) = std::fs::symlink_metadata(path) else { return };
-        if info.is_dir() || info.is_file() {
-            engine.scan_tree(path, &mut |file, result| {
-                if !file.starts_with(&self.ignore) {
-                    on_file(file, result);
-                }
-            });
+    /// Checking what was already there can take long, so it never takes more than its share of the processor.
+    fn may_do_backlog(&mut self) -> bool {
+        let now = Instant::now();
+        if self.backlog.is_empty() || now < self.rest_until {
+            self.burst = None;
+            return false;
         }
+        let worked = now - *self.burst.get_or_insert(now);
+        if worked < BURST {
+            return true;
+        }
+        self.burst = None;
+        self.rest_until = now + (worked * REST).min(LONGEST_REST);
+        false
     }
 
-    /// Starts watching any folder that has become available. Returns the new ones.
-    fn watch_folders(&mut self, on_access: &mut impl FnMut(Access)) -> Vec<PathBuf> {
+    /// True for a file that was not checked before in this state. Remembers it.
+    fn is_changed(&mut self, info: &Metadata) -> bool {
+        if self.checked.len() >= MOST_REMEMBERED {
+            self.checked.clear();
+        }
+        let look = || Look(info.size(), info.ctime(), info.ctime_nsec());
+        self.checked.insert((info.dev(), info.ino()), look()) != Some(look())
+    }
+
+    fn wait(&mut self) {
+        if self.looked.is_none_or(|when| when.elapsed() >= RECHECK) {
+            self.look_at_folders();
+        }
+        let change = self.changes.recv_timeout(Duration::from_millis(100));
+        if matches!(change, Err(RecvTimeoutError::Disconnected)) {
+            // Cannot happen while the watcher is alive. Do not spin if it does.
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if let Ok(Ok(event)) = change {
+            if event.need_rescan() || self.waiting.len() > MOST_WAITING {
+                // The system dropped some changes, so look at everything.
+                self.waiting.clear();
+                self.look_everywhere();
+            } else if !matches!(event.kind, EventKind::Remove(_) | EventKind::Access(_)) {
+                let now = Instant::now();
+                // A new mark or date on a folder says nothing about the files inside. Those report themselves.
+                let only_marks = matches!(event.kind, EventKind::Modify(ModifyKind::Metadata(_) | ModifyKind::Data(_)));
+                for path in event.paths.into_iter().filter(|path| !(only_marks && path.is_dir())) {
+                    self.waiting.entry(path).and_modify(|(_, last)| *last = now).or_insert((now, now));
+                }
+            }
+        }
+        let fresh = &mut self.fresh;
+        self.waiting.retain(|path, (first, last)| {
+            let ready = last.elapsed() >= QUIET || first.elapsed() >= PATIENCE;
+            if ready {
+                fresh.push_back(path.clone());
+            }
+            !ready
+        });
+    }
+
+    /// Starts watching any folder that has become available. On macOS this is where people are asked to allow it,
+    /// and it waits for their answer.
+    pub fn look_at_folders(&mut self) {
+        self.looked = Some(Instant::now());
         let mut access = Access::default();
-        let mut added = vec![];
         for folder in &self.folders {
-            match std::fs::read_dir(folder) {
+            match fs::read_dir(folder) {
                 Ok(_) => {
                     if self.watched.contains(folder) || self.watcher.watch(folder, RecursiveMode::Recursive).is_ok() {
                         if self.watched.insert(folder.clone()) {
-                            added.push(folder.clone());
+                            // Check what arrived while nobody was watching.
+                            self.backlog.push_back(folder.clone());
                         }
                         access.watching.push(folder.clone());
                     } else {
@@ -143,7 +210,82 @@ impl FileGuard {
                 }
             }
         }
-        on_access(access);
-        added
+        self.access = access;
+    }
+}
+
+/// Names folders the way people know them.
+pub fn names(folders: &[PathBuf]) -> String {
+    let name =
+        |path: &PathBuf| path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into());
+    folders.iter().map(name).collect::<Vec<String>>().join(" and ")
+}
+
+/// The real location of a file, with links in its folder resolved. The file itself may be a link.
+pub fn real(path: &Path) -> Option<PathBuf> {
+    Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Everything handed over within `limit`, pretending that each check takes `work`.
+    fn found(folders: &mut Folders, limit: Duration, work: Duration) -> Vec<String> {
+        let started = Instant::now();
+        let mut found = vec![];
+        while started.elapsed() < limit {
+            if let Some(path) = folders.next() {
+                std::thread::sleep(work);
+                found.push(path.file_name().unwrap().to_string_lossy().into_owned());
+            }
+        }
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn files_are_checked_again_only_when_something_changed() {
+        const WAIT: Duration = Duration::from_millis(1500);
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let inside = root.join("inside");
+        fs::create_dir(&inside).unwrap();
+        fs::write(inside.join("a"), "a").unwrap();
+        fs::write(root.join("b"), "b").unwrap();
+        let mut folders = Folders::new(vec![root.clone()], None).unwrap();
+        assert_eq!(found(&mut folders, WAIT, Duration::ZERO), ["a", "b"]);
+
+        // The folder gets a new mark, and the system asks for a fresh look. Neither changes a file.
+        std::process::Command::new("/usr/bin/xattr").args(["-w", "test", "x"]).arg(&inside).status().unwrap();
+        folders.look_everywhere();
+        assert!(found(&mut folders, WAIT, Duration::ZERO).is_empty());
+
+        // Same size and an old date, as malware might do. It is still noticed.
+        let old = fs::metadata(root.join("b")).unwrap().modified().unwrap();
+        fs::write(root.join("b"), "B").unwrap();
+        fs::File::options().write(true).open(root.join("b")).unwrap().set_modified(old).unwrap();
+        fs::write(inside.join("c"), "c").unwrap();
+        assert_eq!(found(&mut folders, WAIT, Duration::ZERO), ["b", "c"]);
+
+        // A new threat list.
+        folders.check_again();
+        assert_eq!(found(&mut folders, WAIT, Duration::ZERO), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn old_files_take_only_their_share_but_new_ones_go_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for number in 0..200 {
+            fs::write(root.join(format!("old{number}")), "x").unwrap();
+        }
+        let mut folders = Folders::new(vec![root.clone()], None).unwrap();
+        let slow = Duration::from_millis(50);
+        // Without rest this would be about 40 files.
+        let checked = found(&mut folders, Duration::from_secs(2), slow).len();
+        assert!((3..=16).contains(&checked), "{checked}");
+        fs::write(root.join("new"), "x").unwrap();
+        assert!(found(&mut folders, Duration::from_secs(2), slow).contains(&"new".to_string()));
     }
 }

@@ -1,4 +1,5 @@
-use crate::files::{Access, FileGuard};
+use crate::files::{Access, Folders, real};
+use crate::helpers::Helpers;
 use crate::history::History;
 use crate::links::Links;
 use crate::quarantine::Quarantine;
@@ -22,6 +23,7 @@ const LOOK_EVERY: Duration = Duration::from_millis(25);
 /// The same uncertain thing is mentioned once in this time.
 const REPEAT_UNSURE: Duration = Duration::from_secs(600);
 const REPEAT_DANGEROUS: Duration = Duration::from_secs(60);
+const CHECK_HELPER: Duration = Duration::from_secs(30);
 const MOST_REMEMBERED: usize = 1000;
 const MOST_HISTORY: usize = 500;
 
@@ -30,6 +32,8 @@ pub struct Config {
     pub data: PathBuf,
     pub socket: PathBuf,
     pub folders: Vec<PathBuf>,
+    /// True when a helper in each account is meant to check the folders macOS keeps private.
+    pub expects_helper: bool,
     pub links: Option<Links>,
     pub threats: Source,
     /// For tests: only judge programs started by this one, so real programs are never touched.
@@ -45,13 +49,15 @@ impl Config {
         for home in fs::read_dir("/Users").into_iter().flatten().flatten() {
             let name = home.file_name();
             if name != "Shared" && !name.to_string_lossy().starts_with('.') && home.path().is_dir() {
-                folders.extend(["Downloads", "Desktop", "Library/LaunchAgents"].map(|f| home.path().join(f)));
+                // macOS keeps Downloads and Desktop private, even from root. The helper in each account checks those.
+                folders.push(home.path().join("Library/LaunchAgents"));
             }
         }
         Self {
             data: "/Library/Application Support/Haltward/data".into(),
             socket: haltward_ipc::SOCKET.into(),
             folders,
+            expects_helper: true,
             links: Some(Links::installed()),
             threats: Source::installed(),
             only_under: None,
@@ -61,9 +67,9 @@ impl Config {
 
 /// A file its owner chose to restore. It is not quarantined again while it stays the same.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-struct Allowed {
-    path: PathBuf,
-    fingerprint: String,
+pub struct Allowed {
+    pub path: PathBuf,
+    pub fingerprint: String,
 }
 
 /// Choices that outlive a restart.
@@ -88,14 +94,16 @@ pub struct Service {
     pub stopping: AtomicBool,
     pub links: Mutex<Guard>,
     links_thread: Mutex<Option<std::thread::Thread>>,
-    quarantine: Quarantine,
+    pub quarantine: Quarantine,
+    pub helpers: Mutex<Helpers>,
+    pub expects_helper: bool,
     history: Mutex<History>,
     allowed: Mutex<Vec<Allowed>>,
     listeners: Mutex<Vec<(u32, SyncSender<Event>)>>,
     mentioned: Mutex<HashMap<String, Instant>>,
     since: u64,
     commands: Mutex<Guard>,
-    files: Mutex<Guard>,
+    pub files: Mutex<Guard>,
 }
 
 /// Runs the service until the computer stops it.
@@ -127,6 +135,8 @@ pub fn run(config: Config) -> Result<(), String> {
         commands: guard("Commands"),
         files: guard("Files"),
         data: config.data,
+        helpers: Mutex::default(),
+        expects_helper: config.expects_helper,
         quarantine,
     });
 
@@ -188,7 +198,7 @@ impl Service {
                 since: self.since,
                 guards: vec![
                     lock(&self.commands).clone(),
-                    lock(&self.files).clone(),
+                    self.files_status(user),
                     lock(&self.links).clone(),
                     self.threats.status(),
                 ],
@@ -220,6 +230,9 @@ impl Service {
                 Response::Done(format!("{site} will not be blocked again."))
             }
             Request::Restore { id } => {
+                if let Some((held, file)) = self.quarantine.open_copy(&id) {
+                    return self.restore_by_helper(held, file);
+                }
                 // Held through the move, so the file guard cannot see the file before it is allowed.
                 let mut allowed = lock(&self.allowed);
                 match self.quarantine.restore(&id, user) {
@@ -235,7 +248,7 @@ impl Service {
                 Ok(_) => Response::Done("Deleted.".into()),
                 Err(error) => Response::Error(format!("The file was not deleted because {error}.")),
             },
-            Request::Watch => Response::Error("Watching needs its own connection.".into()),
+            Request::Watch | Request::Helper => Response::Error("That needs its own connection.".into()),
         }
     }
 
@@ -257,6 +270,12 @@ impl Service {
         if let Some(thread) = &*lock(&self.links_thread) {
             thread.unpark();
         }
+    }
+
+    pub fn allow_file(&self, file: Allowed) {
+        let mut allowed = lock(&self.allowed);
+        allowed.push(file);
+        self.save_allowed(&allowed);
     }
 
     fn save_allowed(&self, allowed: &[Allowed]) {
@@ -379,61 +398,81 @@ impl Service {
     }
 
     fn guard_files(&self, folders: Vec<PathBuf>) {
-        let guard = match FileGuard::new(folders, self.quarantine.folder().to_path_buf()) {
-            Ok(guard) => guard,
+        let mut folders = match Folders::new(folders, Some(self.quarantine.folder().to_path_buf())) {
+            Ok(folders) => folders,
             Err(error) => {
                 eprintln!("{error}");
                 return;
             }
         };
-        guard.run(
-            || self.threats.engine(),
-            |access| self.show_access(&access),
-            |path, result| {
-                if let Ok(report) = result {
-                    self.judge_file(path, &report);
+        let mut engine = self.threats.engine();
+        let mut checked_helper = Instant::now();
+        loop {
+            let latest = self.threats.engine();
+            if !Arc::ptr_eq(&engine, &latest) {
+                // A new threat list may recognise files that passed before.
+                engine = latest;
+                folders.check_again();
+            }
+            if let Some(path) = folders.next() {
+                if let Ok(report) = engine.scan_file(&path) {
+                    let user = person(fs::symlink_metadata(&path).ok().map(|m| m.uid()));
+                    self.judge_file(&path, real(&path).as_deref(), &report, user, |fingerprint| {
+                        let held = self.quarantine.hold(&path, fingerprint, messages::reason(&report));
+                        // A file that has gone by itself needs no message.
+                        held.map(drop).map_err(|error| path.exists().then(|| error.to_string()))
+                    });
                 }
-            },
-        );
+            } else {
+                self.show_access(folders.access());
+            }
+            if checked_helper.elapsed() >= CHECK_HELPER {
+                checked_helper = Instant::now();
+                self.keep_helper_running();
+            }
+        }
     }
 
     fn show_access(&self, access: &Access) {
-        let names = |paths: &[PathBuf]| paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
         let mut guard = lock(&self.files);
         (guard.state, guard.detail) = if access.refused.is_empty() {
             (GuardState::On, format!("Watching {} folders for new files.", access.watching.len()))
         } else {
-            (GuardState::NeedsPermission, format!("macOS does not let Haltward look in: {}.", names(&access.refused)))
+            let refused: Vec<String> = access.refused.iter().map(|p| p.display().to_string()).collect();
+            (GuardState::NeedsPermission, format!("macOS does not let Haltward look in: {}.", refused.join(", ")))
         };
     }
 
-    fn judge_file(&self, path: &Path, report: &Report) {
+    /// `real` is compared with files people restored, because a folder can have more than one name. `hold` takes
+    /// the file away. It fails with a reason, or without one when the file has gone by itself.
+    pub fn judge_file(
+        &self,
+        path: &Path,
+        real: Option<&Path>,
+        report: &Report,
+        user: u32,
+        hold: impl FnOnce(&str) -> Result<(), Option<String>>,
+    ) {
         if report.verdict() == Verdict::Clear {
             return;
         }
         let Some(fingerprint) = report.fingerprint.as_deref() else { return };
-        // Compare real locations, because the watcher and the quarantine can name a folder differently.
-        let real = path.parent().and_then(|p| p.canonicalize().ok()).zip(path.file_name()).map(|(p, n)| p.join(n));
-        let allowed =
-            lock(&self.allowed).iter().any(|a| Some(&a.path) == real.as_ref() && a.fingerprint == fingerprint);
-        if allowed {
+        if lock(&self.allowed).iter().any(|a| Some(a.path.as_path()) == real && a.fingerprint == fingerprint) {
             return;
         }
-        let user = person(fs::symlink_metadata(path).ok().map(|m| m.uid()));
+        let is_news = || self.is_news(format!("{fingerprint} {}", path.display()), REPEAT_UNSURE);
         if report.verdict() == Verdict::Unsure {
-            if self.is_news(format!("{fingerprint} {}", path.display()), REPEAT_UNSURE) {
+            if is_news() {
                 self.record(&messages::file_noticed(report, path, user), true);
             }
             return;
         }
-        match self.quarantine.hold(path, fingerprint, messages::reason(report)) {
-            Ok(_) => self.record(&messages::file_held(report, path, user), true),
-            Err(_) if !path.exists() => {}
-            Err(error) => {
-                if self.is_news(format!("{fingerprint} {}", path.display()), REPEAT_UNSURE) {
-                    self.record(&messages::file_not_held(report, path, &error.to_string(), user), true);
-                }
+        match hold(fingerprint) {
+            Ok(()) => self.record(&messages::file_held(report, path, user), true),
+            Err(Some(why)) if is_news() => {
+                self.record(&messages::file_not_held(report, path, &why, user), true);
             }
+            Err(_) => {}
         }
     }
 }

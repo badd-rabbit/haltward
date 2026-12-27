@@ -74,6 +74,7 @@ impl Quarantine {
             user: info.st_uid,
             group: info.st_gid,
             mode: u32::from(info.st_mode) & 0o777,
+            helper: false,
         };
         let moved = self.write_record(&item, &held).and_then(|()| take(&from, name, &mut file, &info, &item));
         if let Err(error) = moved {
@@ -81,6 +82,57 @@ impl Quarantine {
             return Err(error);
         }
         Ok(held)
+    }
+
+    /// Keeps a copy of a file that a helper opened, if it still has the fingerprint that was judged dangerous.
+    /// The helper then deletes the original. `user` is who the helper belongs to, not what it claims.
+    pub fn hold_copy(
+        &self,
+        file: &File,
+        original: &Path,
+        fingerprint: &str,
+        summary: &str,
+        user: u32,
+    ) -> Result<Held, QuarantineError> {
+        let info = rustix::fs::fstat(file)?;
+        let (id, item) = self.new_item(fingerprint)?;
+        let held = Held {
+            id,
+            time: crate::now(),
+            original: original.into(),
+            fingerprint: fingerprint.into(),
+            summary: summary.into(),
+            user,
+            group: info.st_gid,
+            mode: u32::from(info.st_mode) & 0o777,
+            helper: true,
+        };
+        let copy = || {
+            self.write_record(&item, &held)?;
+            let mut from = file.try_clone()?;
+            from.rewind()?;
+            let mut copy = File::create_new(item.join(PAYLOAD))?;
+            // A file that keeps growing must not fill the disk. The check below notices it.
+            io::copy(&mut from.take(info.st_size.unsigned_abs() + 1), &mut copy)?;
+            copy.sync_all()?;
+            rustix::fs::fchmod(&copy, Mode::RUSR)?;
+            // The file can change while it is copied, so judge the copy.
+            if fingerprint_of(&mut File::open(item.join(PAYLOAD))?)? != fingerprint {
+                return Err(QuarantineError::Changed);
+            }
+            Ok(())
+        };
+        if let Err(error) = copy() {
+            let _ = fs::remove_dir_all(&item);
+            return Err(error);
+        }
+        Ok(held)
+    }
+
+    /// The record and content of a file that only its owner's helper can put back.
+    pub fn open_copy(&self, id: &str) -> Option<(Held, File)> {
+        let (item, held) = self.find(id, 0).ok()?;
+        Some((held, File::open(item.join(PAYLOAD)).ok()?)).filter(|(held, _)| held.helper)
     }
 
     /// Everything this user may see. Root sees all.
@@ -214,7 +266,7 @@ fn give_back(file: &File, held: &Held, mode: Mode) -> Result<(), QuarantineError
 }
 
 /// Opens a folder one step at a time, refusing links at every step.
-fn open_folder(path: &Path) -> Result<OwnedFd, QuarantineError> {
+pub fn open_folder(path: &Path) -> Result<OwnedFd, QuarantineError> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let mut folder = rustix::fs::open("/", flags, Mode::empty())?;
     for part in path.components() {
@@ -228,7 +280,7 @@ fn open_folder(path: &Path) -> Result<OwnedFd, QuarantineError> {
 }
 
 /// Opens an ordinary file. `NONBLOCK` keeps a named pipe from hanging the service.
-fn open_file(folder: &OwnedFd, name: &OsStr) -> Result<File, QuarantineError> {
+pub fn open_file(folder: &OwnedFd, name: &OsStr) -> Result<File, QuarantineError> {
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
     let file = rustix::fs::openat(folder, name, flags, Mode::empty())?;
     if FileType::from_raw_mode(rustix::fs::fstat(&file)?.st_mode) != FileType::RegularFile {

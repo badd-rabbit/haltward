@@ -81,6 +81,10 @@ fn converse(mut stream: UnixStream, user: u32, service: &Service) -> io::Result<
         if request == Request::Watch {
             return watch(&mut stream, user, service);
         }
+        // Root needs no helper, and must never take orders from one.
+        if request == Request::Helper && (user != 0 || rustix::process::geteuid().is_root()) {
+            return service.work_with_helper(stream, user);
+        }
         send(&mut stream, &service.answer(request, user))?;
     }
     Ok(())

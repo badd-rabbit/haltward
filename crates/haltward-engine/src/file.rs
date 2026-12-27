@@ -2,7 +2,7 @@ use crate::{Finding, HashList, Report, Verdict};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::{File, Metadata};
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::Path;
 use std::time::Duration;
 use walkdir::WalkDir;
@@ -95,6 +95,16 @@ impl Engine {
         self.scan_with(&mut self.scanner(), path)
     }
 
+    /// Checks a file that someone else opened, for example because only they may.
+    #[cfg(unix)]
+    pub fn scan_open(&self, file: &File) -> Result<Report, ScanError> {
+        use std::os::fd::AsRawFd;
+        let mut again = file.try_clone().map_err(unreadable)?;
+        again.rewind().map_err(unreadable)?;
+        let path = format!("/dev/fd/{}", again.as_raw_fd());
+        self.scan_opened(&mut self.scanner(), again, Path::new(&path))
+    }
+
     /// Checks every regular file under `root`. Does not follow links, so loops cannot trap it.
     pub fn scan_tree(&self, root: &Path, on_file: &mut dyn FnMut(&Path, Result<Report, ScanError>)) {
         let mut scanner = self.scanner();
@@ -128,13 +138,23 @@ impl Engine {
         if in_cloud_only(&info) {
             return Err(ScanError::NotDownloaded);
         }
+        self.scan_opened(scanner, File::open(path).map_err(unreadable)?, path)
+    }
+
+    fn scan_opened(&self, scanner: &mut Scanner<'_>, mut file: File, path: &Path) -> Result<Report, ScanError> {
+        let info = file.metadata().map_err(unreadable)?;
+        if !info.is_file() {
+            return Err(ScanError::NotAFile);
+        }
+        if in_cloud_only(&info) {
+            return Err(ScanError::NotDownloaded);
+        }
 
         let mut report = Report::default();
-        let mut file = File::open(path).map_err(unreadable)?;
         let (hash, results) = if info.len() <= IN_MEMORY_LIMIT {
             // One read serves both checks, so the file cannot change between them.
             let mut bytes = Vec::with_capacity(info.len() as usize);
-            file.take(IN_MEMORY_LIMIT + 1).read_to_end(&mut bytes).map_err(unreadable)?;
+            (&mut file).take(IN_MEMORY_LIMIT + 1).read_to_end(&mut bytes).map_err(unreadable)?;
             if bytes.len() as u64 > IN_MEMORY_LIMIT {
                 return Err(ScanError::Unreadable("it changed while being checked".into()));
             }
@@ -149,6 +169,8 @@ impl Engine {
                     n => hasher.update(&buffer[..n]),
                 }
             }
+            // `path` can be this same open file, which would continue where the reading above ended.
+            file.rewind().map_err(unreadable)?;
             (hasher.finalize().into(), self.collect(scanner.scan_file(path))?)
         };
 

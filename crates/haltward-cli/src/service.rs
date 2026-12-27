@@ -41,13 +41,8 @@ pub fn status() -> Result<u8, String> {
         };
         println!("  {}: {state}. {}", guard.name, safe(&guard.detail));
     }
-    if status.guards.iter().any(|g| g.state == GuardState::NeedsPermission) {
-        println!("\n{PERMISSION}");
-    }
     Ok(if all_on { 0 } else { 2 })
 }
-
-pub const PERMISSION: &str = "To let Haltward check Downloads and Desktop:\n  1. Open System Settings > Privacy & Security > Full Disk Access.\n  2. Run this to show Haltward Guard in Finder. It is not in Applications:\n     open -R \"/Library/Application Support/Haltward/Haltward Guard.app\"\n  3. Drag Haltward Guard from Finder into the list, and turn it on.";
 
 pub fn history() -> Result<u8, String> {
     if let Response::History(events) = ask(&Request::History { limit: 20 })? {
@@ -89,8 +84,21 @@ pub fn act(request: &Request) -> Result<u8, String> {
     Ok(0)
 }
 
-/// Shows a notification for each event. launchd keeps this running while someone is signed in.
+/// Shows a notification for each event, and checks this person's private folders for the guard. launchd keeps
+/// this running while someone is signed in.
 pub fn notify(print: bool) -> Result<u8, String> {
+    if !print && let Some(home) = std::env::home_dir() {
+        std::thread::spawn(move || {
+            loop {
+                let folders = ["Downloads", "Desktop"].map(|name| home.join(name)).into();
+                if haltwardd::help(&socket(), folders).is_ok() {
+                    // Only a fresh start notices that the person has changed their mind. launchd does that.
+                    std::process::exit(0);
+                }
+                std::thread::sleep(Duration::from_secs(5));
+            }
+        });
+    }
     loop {
         if let Ok(client) = Client::connect(&socket()) {
             let _ = client.watch(|event| {

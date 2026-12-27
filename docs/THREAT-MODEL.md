@@ -18,4 +18,5 @@
 - **Apps using their own encrypted DNS**, and iCloud Private Relay. They skip the link check, and Haltward does not notice yet.
 - **New threats.** The list knows what others have already reported. Most of its malware data is about Windows.
 - **Determined obfuscation.** Variables built character by character, or unusual languages, can hide a command.
+- **Malware already running in your account, on macOS.** It can stop or imitate the helper that checks Downloads and Desktop, so files there may go unchecked. Commands, links and shared folders are still guarded by the service.
 - **Malware that already has admin rights.** It can disable Haltward.

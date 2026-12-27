@@ -32,6 +32,8 @@ cargo test --workspace
 python3 scripts/check_docs.py
 ```
 
+On a computer where Haltward is installed, two tests fail because the real guard stops their fake attacks first: `dangerous_commands_end_and_ordinary_ones_carry_on` and `preview_reports_new_and_already_running_commands_without_touching_anything`. GitHub runs them without it.
+
 To look for false alarms, feed real scripts to the tuning aid:
 
 ```bash
@@ -57,6 +59,7 @@ Point the terminal app at it with `HALTWARD_SOCKET=/tmp/haltward-test/socket`.
 | [THREAT-MODEL](docs/THREAT-MODEL.md) | What is and is not protected |
 | [DESIGN-SYSTEM](docs/DESIGN-SYSTEM.md) | Colours, squircles, motion and wording |
 | [PLATFORMS](docs/PLATFORMS.md) | Differences between systems |
+| [Private folders on macOS](docs/decisions/0003-private-folders-on-macos.md) | Why a helper checks Downloads and Desktop, on Mac only |
 | [THREAT-DATA](docs/THREAT-DATA.md) | Where detection data comes from |
 | [RELEASING](docs/RELEASING.md) | Signing, updates and what only the owner can do |
 | [Design](docs/superpowers/specs/2026-12-27-haltward-design.md) | The approved design |
