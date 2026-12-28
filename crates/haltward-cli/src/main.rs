@@ -59,6 +59,9 @@ enum Action {
         /// Print one JSON object per result, for use by other programs.
         #[arg(long)]
         json: bool,
+        /// For the window: first print how many files there are.
+        #[arg(long, hide = true, requires = "json")]
+        count: bool,
     },
     /// Judge a command without running it. Reads it from standard input if not given.
     CheckCommand { command: Option<String> },
@@ -73,6 +76,9 @@ enum Action {
         #[command(subcommand)]
         action: Option<QuarantineAction>,
     },
+    /// Turn a guard on or off.
+    #[cfg(target_os = "macos")]
+    Guard { name: GuardName, state: OnOff },
     /// Turn website checking on or off, or allow one website.
     #[cfg(target_os = "macos")]
     Links {
@@ -109,21 +115,49 @@ enum LinksAction {
 }
 
 #[cfg(target_os = "macos")]
-fn links(action: LinksAction) -> Result<u8, String> {
-    use haltward_ipc::Request;
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum GuardName {
+    Commands,
+    Files,
+    Links,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum OnOff {
+    On,
+    Off,
+}
+
+#[cfg(target_os = "macos")]
+fn guard(name: GuardName, state: OnOff) -> Result<u8, String> {
+    use haltward_ipc::{Request, Switch};
+    let (guard, word) = match name {
+        GuardName::Commands => (Switch::Commands, "commands"),
+        GuardName::Files => (Switch::Files, "files"),
+        GuardName::Links => (Switch::Links, "links"),
+    };
+    let on = state == OnOff::On;
     if !install::is_root() && std::env::var_os("HALTWARD_SOCKET").is_none() {
         println!("Changing protection needs your password.");
-        return install::with_password(&match &action {
-            LinksAction::On => vec!["links", "on"],
-            LinksAction::Off => vec!["links", "off"],
-            LinksAction::Allow { site } => vec!["links", "allow", "--", site],
-        });
+        return install::with_password(&["guard", word, if on { "on" } else { "off" }]);
     }
-    service::act(&match action {
-        LinksAction::On => Request::Links { on: true },
-        LinksAction::Off => Request::Links { on: false },
-        LinksAction::Allow { site } => Request::AllowSite { site },
-    })
+    service::act(&Request::Switch { guard, on })
+}
+
+#[cfg(target_os = "macos")]
+fn links(action: LinksAction) -> Result<u8, String> {
+    use haltward_ipc::Request;
+    let site = match action {
+        LinksAction::On => return guard(GuardName::Links, OnOff::On),
+        LinksAction::Off => return guard(GuardName::Links, OnOff::Off),
+        LinksAction::Allow { site } => site,
+    };
+    if !install::is_root() && std::env::var_os("HALTWARD_SOCKET").is_none() {
+        println!("Changing protection needs your password.");
+        return install::with_password(&["links", "allow", "--", &site]);
+    }
+    service::act(&Request::AllowSite { site })
 }
 
 #[cfg(target_os = "macos")]
@@ -145,6 +179,7 @@ fn other(cli: Cli) -> Result<u8, String> {
         Some(Action::Quarantine { action: Some(QuarantineAction::Delete { number }) }) => {
             service::act(&Request::Delete { id: number })
         }
+        Some(Action::Guard { name, state }) => guard(name, state),
         Some(Action::Links { action }) => links(action),
         Some(Action::Notifier { print }) => service::notify(print),
         _ => match (cli.stage, cli.install) {
@@ -168,7 +203,7 @@ fn other(cli: Cli) -> Result<u8, String> {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.action {
-        Some(Action::Scan { paths, json }) => scan(&paths, json),
+        Some(Action::Scan { paths, json, count }) => scan(&paths, json, count),
         Some(Action::CheckCommand { command }) => check_command(command),
         None if cli.r#try => preview::run(&cli.paths, cli.seconds.map(Duration::from_secs)),
         _ => other(cli),
@@ -190,8 +225,20 @@ fn exit_code(verdict: Verdict) -> u8 {
     }
 }
 
-pub fn scan(paths: &[PathBuf], json: bool) -> Result<u8, String> {
-    let engine = Engine::builtin().map_err(|e| e.to_string())?;
+/// Uses the installed threat list if there is one. The guard's own, newer copy is private.
+fn engine() -> Result<Engine, String> {
+    #[cfg(target_os = "macos")]
+    if let Some(engine) = service::installed_engine() {
+        return Ok(engine);
+    }
+    Engine::builtin().map_err(|e| e.to_string())
+}
+
+fn scan(paths: &[PathBuf], json: bool, count: bool) -> Result<u8, String> {
+    if count {
+        println!("{}", json!({"files": paths.iter().map(|path| Engine::count_files(path)).sum::<u64>()}));
+    }
+    let engine = engine()?;
     let (mut checked, mut skipped, mut worst) = (0u64, 0u64, Verdict::Clear);
     for root in paths {
         engine.scan_tree(root, &mut |path, result| match result {

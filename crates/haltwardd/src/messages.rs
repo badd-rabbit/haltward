@@ -38,7 +38,7 @@ pub fn command_noticed(report: &Report, command: &str, user: u32) -> Event {
 pub fn site_blocked(site: &str, user: u32) -> Event {
     let body = format!(
         "{site} is on a list of websites that steal passwords or money. We did not let it open. \
-         If you are sure it is safe, run: haltward links allow {site}"
+         If you are sure it is safe, open Haltward and choose Trust this website."
     );
     let report = Report::default();
     let mut event = event(&report, Outcome::Stopped, "We blocked a dangerous website", body, site, user);

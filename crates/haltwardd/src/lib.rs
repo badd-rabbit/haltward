@@ -16,7 +16,7 @@ mod threats;
 pub use helper::help;
 pub use links::Links;
 pub use service::{Config, run};
-pub use threats::Source;
+pub use threats::{Source, engine_with};
 
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())

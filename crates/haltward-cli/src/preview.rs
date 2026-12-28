@@ -13,7 +13,7 @@ const INTERVAL: Duration = Duration::from_millis(25);
 pub fn run(paths: &[PathBuf], limit: Option<Duration>) -> Result<u8, String> {
     println!("{}\n", messages::PREVIEW_INTRO);
     if !paths.is_empty() {
-        crate::scan(paths, false)?;
+        crate::scan(paths, false, false)?;
         println!();
     }
 

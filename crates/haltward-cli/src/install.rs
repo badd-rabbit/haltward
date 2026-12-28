@@ -1,7 +1,8 @@
 //! Installing and uninstalling on macOS.
 //!
 //! The service runs as root, so its files live where only root can change them. `/Applications` is not
-//! such a place: any admin's app can write there. It gets only the uninstaller.
+//! such a place: any admin's app can write there. It gets only the window and the uninstaller, which run without
+//! special rights.
 
 use crate::service;
 use haltward_ipc::{Client, GuardState, Request, Response};
@@ -15,6 +16,8 @@ use std::time::{Duration, Instant};
 const SERVICE: &str = "org.haltward.guard";
 const WATCHDOG: &str = "org.haltward.watchdog";
 const NOTIFIER: &str = "org.haltward.notifier";
+/// The window's own bundle identifier, also given in `app/src-tauri/tauri.conf.json`.
+const WINDOW: &str = "org.haltward.window";
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Keep {
@@ -34,6 +37,9 @@ struct Layout {
     service: PathBuf,
     watchdog: PathBuf,
     notifier: PathBuf,
+    /// Shows the menu bar icon at sign-in.
+    opener: PathBuf,
+    window: PathBuf,
     uninstaller: PathBuf,
     link: PathBuf,
 }
@@ -48,6 +54,8 @@ impl Layout {
             service: root.join(format!("Library/LaunchDaemons/{SERVICE}.plist")),
             watchdog: root.join(format!("Library/LaunchDaemons/{WATCHDOG}.plist")),
             notifier: root.join(format!("Library/LaunchAgents/{NOTIFIER}.plist")),
+            opener: root.join(format!("Library/LaunchAgents/{WINDOW}.plist")),
+            window: root.join("Applications/Haltward.app"),
             uninstaller: root.join("Applications/Uninstall Haltward.app"),
             link: root.join("usr/local/bin/haltward"),
         }
@@ -99,6 +107,8 @@ impl Layout {
             fs::rename(fresh, place)?;
         }
 
+        self.write_window(&here)?;
+
         // Built where only root can write, then moved into place in one step.
         let fresh = self.base.join("new-uninstaller.app");
         remove(&fresh)?;
@@ -115,10 +125,10 @@ impl Layout {
             fs::create_dir_all(path.parent().unwrap_or(&self.base))?;
         }
         let (guard, cli) = (self.guard(), self.cli());
-        write(&self.service, launch_plist(SERVICE, &[&guard.to_string_lossy()], ""), 0o644)?;
-        write(&self.watchdog, launch_plist(WATCHDOG, &[&guard.to_string_lossy(), "watchdog"], ""), 0o644)?;
+        write(&self.service, launch_plist(SERVICE, &[&guard.to_string_lossy()], "", true), 0o644)?;
+        write(&self.watchdog, launch_plist(WATCHDOG, &[&guard.to_string_lossy(), "watchdog"], "", true), 0o644)?;
         let session = "\n  <key>LimitLoadToSessionType</key><string>Aqua</string>";
-        write(&self.notifier, launch_plist(NOTIFIER, &[&cli.to_string_lossy(), "notifier"], session), 0o644)?;
+        write(&self.notifier, launch_plist(NOTIFIER, &[&cli.to_string_lossy(), "notifier"], session, true), 0o644)?;
         // Never replace something else that happens to use the name.
         if self.owns_link() {
             remove(&self.link)?;
@@ -129,9 +139,38 @@ impl Layout {
         Ok(())
     }
 
+    /// The window is optional: building it takes more tools than the guard.
+    fn write_window(&self, here: &Path) -> io::Result<()> {
+        let built = ["Haltward.app", "bundle/macos/Haltward.app"].map(|place| here.with_file_name(place));
+        let Some(built) = built.iter().find(|app| is_window(app)) else {
+            if !is_window(&self.window) {
+                println!("The Haltward window is not built yet, so only the guard and the terminal command are here.");
+            }
+            return Ok(());
+        };
+        if self.window.symlink_metadata().is_ok() && !is_window(&self.window) {
+            println!("Another app is called {}, so the Haltward window was left out.", self.window.display());
+            return Ok(());
+        }
+        let fresh = self.base.join("new-window.app");
+        remove(&fresh)?;
+        copy_folder(built, &fresh)?;
+        run("/usr/bin/codesign", &["--force", "--sign", "-", "--deep", &fresh.to_string_lossy()])?;
+        fs::create_dir_all(self.window.parent().unwrap_or(&self.base))?;
+        remove(&self.window)?;
+        fs::rename(&fresh, &self.window)?;
+        let program = self.window.join("Contents/MacOS/haltward-window");
+        let session = "\n  <key>LimitLoadToSessionType</key><string>Aqua</string>";
+        fs::create_dir_all(self.opener.parent().unwrap_or(&self.base))?;
+        write(&self.opener, launch_plist(WINDOW, &[&program.to_string_lossy(), "--hidden"], session, false), 0o644)
+    }
+
     fn erase(&self, keep: Keep) -> io::Result<()> {
-        for path in [&self.service, &self.watchdog, &self.notifier, &self.uninstaller] {
+        for path in [&self.service, &self.watchdog, &self.notifier, &self.opener, &self.uninstaller] {
             remove(path)?;
+        }
+        if is_window(&self.window) {
+            remove(&self.window)?;
         }
         if self.owns_link() {
             remove(&self.link)?;
@@ -269,6 +308,7 @@ fn stop_services(layout: &Layout) -> Result<(), String> {
     quiet(format!("system/{WATCHDOG}"));
     if let Some(person) = person() {
         quiet(format!("gui/{person}/{NOTIFIER}"));
+        quiet(format!("gui/{person}/{WINDOW}"));
     }
     Ok(())
 }
@@ -280,6 +320,9 @@ fn start_services(layout: &Layout) -> io::Result<()> {
     if let Some(person) = person() {
         // Without a signed-in screen this fails, and the notifier starts at the next sign-in instead.
         let _ = bootstrap(&format!("gui/{person}"), &layout.notifier);
+        if layout.opener.exists() {
+            let _ = bootstrap(&format!("gui/{person}"), &layout.opener);
+        }
     }
     Ok(())
 }
@@ -332,6 +375,30 @@ fn copy(from: &Path, to: &Path, mode: u32) -> io::Result<()> {
     fs::set_permissions(to, Permissions::from_mode(mode))
 }
 
+/// Whether this is Haltward's window, and not something else with the same name.
+fn is_window(app: &Path) -> bool {
+    fs::read(app.join("Contents/Info.plist"))
+        .is_ok_and(|plist| plist.windows(WINDOW.len()).any(|part| part == WINDOW.as_bytes()))
+}
+
+/// Like `copy`, for a folder of files. An app with anything else inside is not one we built.
+fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
+    folder(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let (kind, to) = (entry.file_type()?, to.join(entry.file_name()));
+        if kind.is_dir() {
+            copy_folder(&entry.path(), &to)?;
+        } else if kind.is_file() {
+            let runs = entry.metadata()?.mode() & 0o100 != 0;
+            copy(&entry.path(), &to, if runs { 0o755 } else { 0o644 })?;
+        } else {
+            return Err(io::Error::other(format!("{} is not an ordinary file", entry.path().display())));
+        }
+    }
+    Ok(())
+}
+
 fn icon(app: &Path, image: &[u8]) -> io::Result<()> {
     folder(&app.join("Contents/Resources"))?;
     write(&app.join("Contents/Resources/icon.icns"), image, 0o644)
@@ -367,11 +434,11 @@ fn app_plist(id: &str, name: &str, program: &str, extra: &str) -> String {
     ))
 }
 
-fn launch_plist(label: &str, command: &[&str], extra: &str) -> String {
+fn launch_plist(label: &str, command: &[&str], extra: &str, keep: bool) -> String {
     let escape = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     let command: String = command.iter().map(|part| format!("<string>{}</string>", escape(part))).collect();
     plist(&format!(
-        "\n  <key>Label</key><string>{label}</string>\n  <key>ProgramArguments</key><array>{command}</array>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><true/>{extra}"
+        "\n  <key>Label</key><string>{label}</string>\n  <key>ProgramArguments</key><array>{command}</array>\n  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><{keep}/>{extra}"
     ))
 }
 

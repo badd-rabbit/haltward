@@ -21,18 +21,30 @@ pub enum Request {
     Delete {
         id: String,
     },
-    /// Turn the links guard on or off.
-    Links {
+    /// Turn a guard on or off.
+    Switch {
+        guard: Switch,
         on: bool,
     },
     /// Never block this website.
     AllowSite {
         site: String,
     },
+    /// Look for a newer threat list now. Can take minutes.
+    UpdateThreats,
     /// Continue as the helper in this account, which hands over files from private folders.
     Helper,
     /// Keep the connection open and send each new event.
     Watch,
+}
+
+/// The guards people can turn off.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Switch {
+    Commands,
+    Files,
+    Links,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -64,6 +76,8 @@ pub struct Guard {
 #[serde(rename_all = "snake_case")]
 pub enum GuardState {
     On,
+    /// Someone turned it off.
+    Off,
     NeedsPermission,
     /// Standing aside for a good reason, given in the detail.
     Paused,
@@ -142,7 +156,9 @@ mod client {
         }
 
         pub fn ask(&mut self, request: &Request) -> Result<Response, ClientError> {
-            self.reader.get_ref().set_read_timeout(Some(Duration::from_secs(10))).map_err(bad)?;
+            // Downloading the list may take the service five minutes.
+            let patience = if *request == Request::UpdateThreats { 330 } else { 10 };
+            self.reader.get_ref().set_read_timeout(Some(Duration::from_secs(patience))).map_err(bad)?;
             self.send(request)?;
             self.next()
         }

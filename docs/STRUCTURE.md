@@ -15,7 +15,9 @@
 | `crates/haltward-dns` | Local resolver, and taking over and restoring DNS settings | Exists |
 | `crates/haltward-pack` | Threat list format and signature. Its program builds the list | Exists |
 | `rules/threat-pack.pub`, `threat-pack.url` | Public key and home of the threat list | Exists |
-| `app` | Tauri window | Phase 5 |
+| `app/src` | The window: `ui` has the design system, `screens` the pages, `bridge.ts` everything it can ask for, `demo-bridge.ts` pretend data | Exists |
+| `app/src-tauri` | Go-between with its own Cargo workspace: `ask.rs` guard messages, `admin.rs` password question, `scan.rs`, `tray.rs`, `choices.rs` | Exists, macOS |
+| `scripts/make-icons.swift` | Draws the app and menu bar icons | Exists |
 | `shell` | Shell add-ons | Phase 6 |
 | `scripts/haltward.sh`, `haltward.ps1` | Download scripts | Phase 8 |
 

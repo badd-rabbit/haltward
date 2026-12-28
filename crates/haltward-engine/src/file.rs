@@ -105,6 +105,11 @@ impl Engine {
         self.scan_opened(&mut self.scanner(), again, Path::new(&path))
     }
 
+    /// How many files `scan_tree` would visit.
+    pub fn count_files(root: &Path) -> u64 {
+        WalkDir::new(root).into_iter().flatten().map(|entry| u64::from(entry.file_type().is_file())).sum()
+    }
+
     /// Checks every regular file under `root`. Does not follow links, so loops cannot trap it.
     pub fn scan_tree(&self, root: &Path, on_file: &mut dyn FnMut(&Path, Result<Report, ScanError>)) {
         let mut scanner = self.scanner();

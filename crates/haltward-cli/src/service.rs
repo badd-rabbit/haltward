@@ -11,6 +11,12 @@ pub fn socket() -> PathBuf {
     std::env::var_os("HALTWARD_SOCKET").map_or_else(|| SOCKET.into(), PathBuf::from)
 }
 
+pub fn installed_engine() -> Option<haltward_engine::Engine> {
+    let list = "/Library/Application Support/Haltward/Haltward Guard.app/Contents/Resources/threats.pack";
+    let pack = haltward_pack::open(&std::fs::read(list).ok()?, &haltwardd::Source::installed().key).ok()?;
+    haltwardd::engine_with(&pack).ok()
+}
+
 fn ask(request: &Request) -> Result<Response, String> {
     let answer = Client::connect(&socket()).and_then(|mut client| client.ask(request));
     match answer.map_err(|e| e.to_string())? {
@@ -30,16 +36,20 @@ pub fn status() -> Result<u8, String> {
     let Response::Status(status) = client.ask(&Request::Status).map_err(|e| e.to_string())? else {
         return Err("The service gave an unexpected answer.".into());
     };
-    let all_on = status.guards.iter().all(|g| matches!(g.state, GuardState::On | GuardState::Paused));
+    let all_on = status.guards.iter().all(|g| matches!(g.state, GuardState::On | GuardState::Off | GuardState::Paused));
     println!("{}", if all_on { "Haltward is on." } else { "Haltward needs your attention." });
     for guard in &status.guards {
         let state = match guard.state {
             GuardState::On => "on",
+            GuardState::Off => "off",
             GuardState::Paused => "paused",
             GuardState::NeedsPermission => "needs permission",
             GuardState::Failed => "not working",
         };
         println!("  {}: {state}. {}", guard.name, safe(&guard.detail));
+        if guard.state == GuardState::Off {
+            println!("    Turn it on with `haltward guard {} on`.", guard.name.to_lowercase());
+        }
     }
     Ok(if all_on { 0 } else { 2 })
 }

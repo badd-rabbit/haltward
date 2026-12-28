@@ -1,7 +1,40 @@
 # Window and tray
 
-**Purpose:** show what happened and let people decide. **Status:** planned for phase 5. **Related:** [status](../STATUS.md), [design system](../DESIGN-SYSTEM.md)
+**Purpose:** see what happened and decide, without the terminal. **Status:** built for macOS. **Related:** [status](../STATUS.md), [design system](../DESIGN-SYSTEM.md), [architecture](../ARCHITECTURE.md), [quarantine](quarantine.md)
 
-Screens: Home, Activity, Quarantine, Guards, Settings, tray menu and first-run setup.
+**Code:** `app/src` (screens), `app/src-tauri` (go-between). **Tests:** `app/src/App.test.tsx`, `app/src/ui/ui.test.tsx`, and in the files of `app/src-tauri/src`
 
-Test in light and dark, with reduced motion, by keyboard only, and in the webview of each system.
+| Part | What it does |
+|---|---|
+| Home | Says in one sentence whether the computer is guarded, and scans Downloads, a folder or files |
+| Activity | What Haltward found and did, with filters. A blocked website can be trusted from here |
+| Quarantine | Delete or restore locked-away files by holding a button |
+| Guards | A switch for commands, files and links. Looks for a newer threat list |
+| Settings | Look, menu bar icon, uninstaller |
+| First run | Explains Haltward, installs the guard, helps with the macOS questions |
+| Menu bar | A small gate: shut when everything is guarded, lifted when something is off or needs attention. Closing it does not stop the guard |
+
+## How it behaves
+
+- It asks the guard every three seconds while visible, and at once when something happens. When the guard stops, the window says so and recovers by itself.
+- Turning a guard on or off, restoring a file and trusting a website open the macOS password question. Only the installed command, which only an administrator can change, runs with that password. The first install is the exception: it runs the `haltward` built next to the window.
+- Closing the password question changes nothing and shows no error.
+- Hold buttons also work by holding Space or Enter. A screen reader or switch device can press twice within five seconds instead.
+- A scan never moves or deletes anything. One that was stopped is never called clear.
+- File names and commands are shown as plain text. Hidden characters, such as those that reverse a name, become dots.
+- It opens no web pages and loads nothing from the internet.
+- Installing adds `/Applications/Haltward.app` and starts the menu bar icon at sign-in. A second hidden copy ends itself.
+
+## Work on it
+
+`npm run dev` in `app` shows it in a browser with pretend data. Add `?scene=attention`, `off`, `absent`, `empty`, `loading` or `cancel`, `&look=dark`, or open `/?gallery` for the parts.
+
+To use the real window with a test guard, set `HALTWARD_SOCKET` as described in [AGENTS](../../AGENTS.md). It then never asks for a password or touches the installed guard.
+
+Look at every change in WebKit too, not only in a Chromium browser. An image without a fixed size once filled the whole page there.
+
+## Limits
+
+- macOS only for now. Windows and Linux come in phase 7.
+- macOS before version 27 may lack built-in squircles, so they are drawn. That was tested by switching them off, not on an older Mac.
+- Not tried yet: the password question on an installed copy, VoiceOver, and the menu bar menu.

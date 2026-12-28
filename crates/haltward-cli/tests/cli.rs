@@ -122,6 +122,12 @@ fn installing_lays_out_valid_files_and_uninstalling_removes_them() {
         std::fs::copy(env!("CARGO_BIN_EXE_haltward"), build.join(name)).unwrap();
     }
     std::fs::write(build.join("threats.pack"), "x").unwrap();
+    // A stand-in for the window, where Tauri leaves it.
+    let window = build.join("bundle/macos/Haltward.app/Contents");
+    std::fs::create_dir_all(window.join("MacOS")).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_haltward"), window.join("MacOS/haltward-window")).unwrap();
+    let plist = "<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>org.haltward.window</string><key>CFBundleExecutable</key><string>haltward-window</string></dict></plist>";
+    std::fs::write(window.join("Info.plist"), plist).unwrap();
     // Stands in for the owner, which only an administrator could check: both travel with a cloned file.
     for name in ["haltward", "haltwardd", "threats.pack"] {
         let mark = Command::new("/usr/bin/xattr").args(["-w", "org.haltward.test", "1"]).arg(build.join(name)).status();
@@ -139,6 +145,8 @@ fn installing_lays_out_valid_files_and_uninstalling_removes_them() {
     let app = base.join("Haltward Guard.app");
     let helper = base.join("Haltward.app");
     let uninstaller = root.join("Applications/Uninstall Haltward.app");
+    let window = root.join("Applications/Haltward.app");
+    let opener = root.join("Library/LaunchAgents/org.haltward.window.plist");
     let link = root.join("usr/local/bin/haltward");
     let services = [
         "Library/LaunchDaemons/org.haltward.guard.plist",
@@ -157,6 +165,7 @@ fn installing_lays_out_valid_files_and_uninstalling_removes_them() {
         root.join(services[0]),
         root.join(services[1]),
         root.join(services[2]),
+        opener.clone(),
         app.join("Contents/Info.plist"),
         helper.join("Contents/Info.plist"),
         uninstaller.join("Contents/Info.plist"),
@@ -165,6 +174,8 @@ fn installing_lays_out_valid_files_and_uninstalling_removes_them() {
     }
     works("/usr/bin/codesign", &["--verify", "--strict"], &app);
     works("/usr/bin/codesign", &["--verify", "--strict"], &helper);
+    works("/usr/bin/codesign", &["--verify", "--strict"], &window);
+    assert!(std::fs::read_to_string(&opener).unwrap().contains("<key>KeepAlive</key><false/>"));
     let plist = std::fs::read_to_string(helper.join("Contents/Info.plist")).unwrap();
     assert!(plist.contains("NSDownloadsFolderUsageDescription") && plist.contains("NSDesktopFolderUsageDescription"));
     let agent = std::fs::read_to_string(root.join(services[2])).unwrap();
@@ -198,6 +209,8 @@ fn installing_lays_out_valid_files_and_uninstalling_removes_them() {
         &app,
         &helper,
         &uninstaller,
+        &window,
+        &opener,
         &base.join("data/history.jsonl"),
         &root.join(services[0]),
         &root.join(services[1]),
@@ -206,6 +219,12 @@ fn installing_lays_out_valid_files_and_uninstalling_removes_them() {
         assert!(!gone.exists(), "{}", gone.display());
     }
     assert!(link.symlink_metadata().is_err());
+    // An app of someone else's with the same name is never touched.
+    std::fs::create_dir_all(window.join("Contents")).unwrap();
+    std::fs::write(window.join("Contents/Info.plist"), "someone else").unwrap();
+    run(&["--install"]);
     run(&["--uninstall", "--quarantine", "delete"]);
+    assert_eq!(std::fs::read_to_string(window.join("Contents/Info.plist")).unwrap(), "someone else");
+    assert!(!opener.exists());
     assert!(!base.exists());
 }

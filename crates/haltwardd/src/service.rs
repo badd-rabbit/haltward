@@ -6,7 +6,7 @@ use crate::quarantine::Quarantine;
 use crate::threats::{Source, Threats};
 use crate::{lock, messages, server};
 use haltward_engine::{DomainList, Report, Verdict, analyze_program};
-use haltward_ipc::{Event, Guard, GuardState, Request, Response, Status};
+use haltward_ipc::{Event, Guard, GuardState, Request, Response, Status, Switch};
 use haltward_platform::{ProcessEvent, ProcessWatcher, StopError, stop};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -24,6 +24,7 @@ const LOOK_EVERY: Duration = Duration::from_millis(25);
 const REPEAT_UNSURE: Duration = Duration::from_secs(600);
 const REPEAT_DANGEROUS: Duration = Duration::from_secs(60);
 const CHECK_HELPER: Duration = Duration::from_secs(30);
+pub const TURNED_OFF: &str = "It is turned off.";
 const MOST_REMEMBERED: usize = 1000;
 const MOST_HISTORY: usize = 500;
 
@@ -74,14 +75,17 @@ pub struct Allowed {
 
 /// Choices that outlive a restart.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct Settings {
+    pub commands: bool,
+    pub files: bool,
     pub links: bool,
     allowed_sites: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { links: true, allowed_sites: vec![] }
+        Self { commands: true, files: true, links: true, allowed_sites: vec![] }
     }
 }
 
@@ -207,15 +211,29 @@ impl Service {
             Request::Quarantine => Response::Quarantine(self.quarantine.list(user)),
             // These weaken protection. Restoring also trusts the file from then on. Malware running as this
             // user must not be able to ask for it, so it takes the account the service runs as: root.
-            Request::Restore { .. } | Request::Links { .. } | Request::AllowSite { .. }
+            Request::Restore { .. } | Request::Switch { .. } | Request::AllowSite { .. }
                 if user != rustix::process::geteuid().as_raw() =>
             {
                 Response::Error("That needs an administrator password.".into())
             }
-            Request::Links { on } => {
-                self.change_settings(|settings| settings.links = on);
-                Response::Done(if on { "Links are checked again." } else { "Links are no longer checked." }.into())
+            Request::Switch { guard, on } => {
+                self.change_settings(|settings| match guard {
+                    Switch::Commands => settings.commands = on,
+                    Switch::Files => settings.files = on,
+                    Switch::Links => settings.links = on,
+                });
+                let what = match guard {
+                    Switch::Commands => "Commands",
+                    Switch::Files => "Files",
+                    Switch::Links => "Links",
+                };
+                Response::Done(format!("{what} are {}.", if on { "checked again" } else { "no longer checked" }))
             }
+            Request::UpdateThreats => match self.threats.update_now() {
+                Ok(true) => Response::Done("Haltward now uses the newest threat list.".into()),
+                Ok(false) => Response::Done("You already have the newest threat list.".into()),
+                Err(error) => Response::Error(format!("The threat list was not updated: {error}")),
+            },
             Request::AllowSite { site } => {
                 let site = site.trim().trim_end_matches('.').to_ascii_lowercase();
                 let usual = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
@@ -333,11 +351,20 @@ impl Service {
                 return;
             }
         };
+        let mut resting = false;
         let mut family: HashSet<u32> = only_under.into_iter().collect();
         loop {
             match watcher.poll() {
                 Ok(mut events) => {
-                    set(GuardState::On, "Watching commands as they start.");
+                    let rest = !lock(&self.settings).commands;
+                    if rest {
+                        set(GuardState::Off, TURNED_OFF);
+                    } else {
+                        set(GuardState::On, "Watching commands as they start.");
+                    }
+                    // What started while it was off is not judged afterwards.
+                    let skip = rest || std::mem::replace(&mut resting, rest);
+                    resting = rest;
                     events.sort_by_key(|e| (e.start_time, e.pid));
                     let mut ended = HashSet::new();
                     for event in events {
@@ -347,7 +374,7 @@ impl Service {
                             }
                             family.insert(event.pid);
                         }
-                        if !ended.contains(&event.pid) {
+                        if !skip && !ended.contains(&event.pid) {
                             self.judge_command(&event, &mut watcher, &mut ended);
                         }
                     }
@@ -407,7 +434,17 @@ impl Service {
         };
         let mut engine = self.threats.engine();
         let mut checked_helper = Instant::now();
+        let mut missed = false;
         loop {
+            if !lock(&self.settings).files {
+                missed |= folders.next().is_some();
+                // Known before it is turned on again, so it never looks broken for a moment.
+                self.show_access(folders.access());
+                continue;
+            }
+            if std::mem::take(&mut missed) {
+                folders.check_again();
+            }
             let latest = self.threats.engine();
             if !Arc::ptr_eq(&engine, &latest) {
                 // A new threat list may recognise files that passed before.

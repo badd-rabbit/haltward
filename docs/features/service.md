@@ -13,6 +13,7 @@
 - Loads the [threat list](../THREAT-DATA.md) and looks for a newer one every day.
 - Mentions the same uncertain thing at most once in 10 minutes.
 - Keeps a history with secrets removed. It rolls over at 5 MB and keeps one older file.
+- Each guard can be turned off with the administrator password. Files that arrive meanwhile are checked when it is turned on again.
 - If a guard fails, the service ends and launchd starts a fresh one.
 
 Measured on one Mac with a release build, the full threat list and an almost empty folder: 0.9% of one core when idle, 57 MB of memory, a dangerous command stopped in about 37 ms, and about 0.3 ms added to each website lookup. The list takes about 2 seconds to load, and the built-in checks work meanwhile.
@@ -27,6 +28,8 @@ Measured on one Mac with a release build, the full threat list and an almost emp
 | `/Library/LaunchDaemons/org.haltward.guard.plist` | Starts the service |
 | `/Library/LaunchDaemons/org.haltward.watchdog.plist` | Starts the watchdog that restores DNS settings |
 | `/Library/LaunchAgents/org.haltward.notifier.plist` | Starts the helper for each person. It shows notifications and checks Downloads and Desktop |
+| `/Applications/Haltward.app` | The [window](interface.md), if it was built. An app of that name that is not ours is left alone |
+| `/Library/LaunchAgents/org.haltward.window.plist` | Shows the menu bar icon at sign-in |
 | `/Applications/Uninstall Haltward.app` | Removes everything after asking for a password |
 | `/usr/local/bin/haltward` | The terminal command, unless something else has that name |
 
@@ -36,5 +39,5 @@ Measured on one Mac with a release build, the full threat list and an almost emp
 - After Don't Allow, the helper starts again every minute, because macOS tells only a fresh program that the answer has changed.
 - Builds are signed without an identity, so macOS may ask again after an update. See [risk checks](../decisions/0002-risk-checks.md).
 - After a restart or a new threat list, every file already there is checked again. On one Mac with 72,000 local files on the Desktop, this kept the service busy for over nine minutes before the longer rests were added.
-- Notifications appear under the name Script Editor until the window exists.
+- Notifications appear under the name Script Editor.
 - Startup folders of people added after the service started are covered from the next restart.

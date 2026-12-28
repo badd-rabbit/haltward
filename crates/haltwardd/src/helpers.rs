@@ -4,7 +4,7 @@ use crate::files::{Access, names};
 use crate::handover::{FromHelper, Link, ToHelper};
 use crate::lock;
 use crate::messages;
-use crate::service::{Allowed, Service, person};
+use crate::service::{Allowed, Service, TURNED_OFF, person};
 use haltward_ipc::{Guard, GuardState, Held, Response};
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
@@ -63,6 +63,7 @@ impl Service {
         let connection = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
         let _present = Present { service: self, user, connection };
         let mut engine = self.threats.engine();
+        let mut missed = false;
         link.send(&ToHelper::Fine, None)?;
         loop {
             match link.receive()? {
@@ -83,16 +84,20 @@ impl Service {
                     if let Some(job) = job {
                         self.restore_through(&link, job)?;
                         link.send(&ToHelper::Fine, None)?;
-                    } else if Arc::ptr_eq(&engine, &latest) {
+                    } else if Arc::ptr_eq(&engine, &latest) && !(missed && lock(&self.settings).files) {
                         link.send(&ToHelper::Fine, None)?;
                     } else {
-                        // A new threat list may recognise files that passed before.
+                        // A new threat list may recognise files that passed before, and files that arrived while
+                        // the guard was off have not been checked at all.
+                        missed = false;
                         engine = latest;
                         link.send(&ToHelper::CheckAgain, None)?;
                     }
                 }
                 (FromHelper::File { path }, Some(file)) if is_plain(&path) => {
-                    if let Ok(report) = engine.scan_open(&file) {
+                    if !lock(&self.settings).files {
+                        missed = true;
+                    } else if let Ok(report) = engine.scan_open(&file) {
                         let mut broken = None;
                         self.judge_file(&path, Some(&path), &report, user, |fingerprint| {
                             let held = self
@@ -183,6 +188,9 @@ impl Service {
     /// Combines what the guard sees with what the helper of this person sees.
     pub fn files_status(&self, user: u32) -> Guard {
         let shared = lock(&self.files).clone();
+        if !lock(&self.settings).files {
+            return Guard { name: shared.name, state: GuardState::Off, detail: TURNED_OFF.into() };
+        }
         if !self.expects_helper || shared.state != GuardState::On {
             return shared;
         }

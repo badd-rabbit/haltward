@@ -12,8 +12,11 @@
 | `haltward status` | Done. Exits with 2 when a guard needs attention |
 | `haltward history` | Done |
 | `haltward quarantine [restore NUMBER, delete NUMBER]` | Done. Restoring asks for a password |
+| `haltward guard commands, files, links on` or `off` | Done. Asks for a password |
 | `haltward links on`, `off`, `allow SITE` | Done. Asks for a password |
 | `haltward --install`, `--uninstall [--quarantine keep, delete]` | Done, run on one Mac. See [service](service.md). Other systems say it is not ready and exit with 2 |
+
+Scans use the threat list of the installed Haltward, or only the built-in checks without it.
 
 Exit codes: 0 clear, 1 dangerous, 2 could not finish, 3 unsure.
 

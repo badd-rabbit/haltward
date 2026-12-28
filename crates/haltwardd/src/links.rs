@@ -1,6 +1,7 @@
 //! Runs the DNS guard, and steps aside whenever it could get in the way.
 
-use crate::{lock, messages, service::Service};
+use crate::service::{Service, TURNED_OFF};
+use crate::{lock, messages};
 use haltward_dns::{FileNetwork, Health, LOCAL, Network, Resolver, State, Takeover, is_alive};
 use haltward_ipc::GuardState;
 use haltward_platform::SystemNetwork;
@@ -91,10 +92,13 @@ fn finish_removal() {
     };
     let person = std::fs::metadata("/dev/console").map(|info| std::os::unix::fs::MetadataExt::uid(&info));
     launchctl("system/org.haltward.guard");
-    launchctl(&format!("gui/{}/org.haltward.notifier", person.unwrap_or(0)));
+    let person = person.unwrap_or(0);
+    launchctl(&format!("gui/{person}/org.haltward.notifier"));
+    launchctl(&format!("gui/{person}/org.haltward.window"));
     for left in [
         "/Library/LaunchDaemons/org.haltward.guard.plist",
         "/Library/LaunchAgents/org.haltward.notifier.plist",
+        "/Library/LaunchAgents/org.haltward.window.plist",
         "/Library/LaunchDaemons/org.haltward.watchdog.plist",
     ] {
         let _ = std::fs::remove_file(left);
@@ -124,7 +128,7 @@ impl Service {
                 }
             }
             let wait = if !lock(&self.settings).links {
-                self.step_aside(&takeover, "It is turned off. Turn it on with `haltward links on`.");
+                self.step_aside(&takeover, TURNED_OFF);
                 LOOK_EVERY
             } else if Instant::now() < not_before {
                 LOOK_EVERY
@@ -177,7 +181,10 @@ impl Service {
 
     fn step_aside(&self, takeover: &Takeover<Box<dyn Network>>, why: &str) {
         match if takeover.is_active() { takeover.restore() } else { Ok(0) } {
-            Ok(_) => self.show_links(GuardState::Paused, why.into()),
+            Ok(_) => {
+                let state = if why == TURNED_OFF { GuardState::Off } else { GuardState::Paused };
+                self.show_links(state, why.into());
+            }
             Err(error) => {
                 self.show_links(GuardState::Failed, format!("The DNS settings could not be restored. {error}"));
             }

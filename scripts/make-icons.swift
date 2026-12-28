@@ -1,4 +1,4 @@
-// Draws the app icons. Run from the project folder: swift scripts/make-icons.swift
+// Draws the app icons and the menu bar icon. Run from the project folder: swift scripts/make-icons.swift
 // The mark is an H drawn as a gate: two posts, and a cobalt bar that holds it shut.
 import AppKit
 import SwiftUI
@@ -77,3 +77,34 @@ for (name, open) in [("haltward", false), ("uninstall", true)] {
     try files.removeItem(at: set)
     guard tool.terminationStatus == 0 else { fatalError("iconutil failed") }
 }
+
+/// The menu bar icon: black on nothing, so macOS can colour it. The gap around the bar is see-through.
+func gate(open: Bool) -> Data {
+    let c = CGContext(
+        data: nil, width: 44, height: 44, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    func pill(_ rect: CGRect) {
+        let half = min(rect.width, rect.height) / 2
+        c.addPath(CGPath(roundedRect: rect, cornerWidth: half, cornerHeight: half, transform: nil))
+        c.fillPath()
+    }
+    c.setFillColor(color(0))
+    for x in [CGFloat(10), 27] { pill(CGRect(x: x, y: 5, width: 7, height: 34)) }
+    if open {
+        c.translateBy(x: 13, y: 20)
+        c.rotate(by: .pi / 5)
+        c.translateBy(x: -13, y: -20)
+    }
+    let bar = CGRect(x: 3, y: 18.5, width: 38, height: 7)
+    c.setBlendMode(.clear)
+    pill(bar.insetBy(dx: -3, dy: -3))
+    c.setBlendMode(.normal)
+    pill(bar)
+    return NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])!
+}
+
+let window = URL(fileURLWithPath: "app/src-tauri/icons")
+try files.createDirectory(at: window, withIntermediateDirectories: true)
+try png(512, open: false).write(to: window.appendingPathComponent("icon.png"))
+try gate(open: false).write(to: window.appendingPathComponent("tray-shut.png"))
+try gate(open: true).write(to: window.appendingPathComponent("tray-open.png"))

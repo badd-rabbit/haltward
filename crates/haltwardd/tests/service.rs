@@ -1,7 +1,7 @@
 //! Runs the real service in a temporary folder, without admin rights. It judges only programs this test starts.
 #![cfg(target_os = "macos")]
 
-use haltward_ipc::{Client, Event, GuardState, Outcome, Request, Response};
+use haltward_ipc::{Client, Event, GuardState, Outcome, Request, Response, Switch};
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -232,6 +232,33 @@ fn the_helper_checks_private_folders_for_the_guard() {
 }
 
 #[test]
+fn a_guard_that_is_off_leaves_files_alone_and_catches_up_later() {
+    let mut service = Service::start();
+    let events = service.events();
+    let turn = |service: &Service, on| service.ask(&Request::Switch { guard: Switch::Files, on });
+    assert_eq!(turn(&service, false), Response::Done("Files are no longer checked.".into()));
+    assert_eq!(files(&service).state, GuardState::Off);
+    let file = service.inbox.join("while-off.txt");
+    fs::write(&file, eicar()).unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(file.exists());
+
+    // The choice survives a restart.
+    let _ = service.child.kill();
+    let _ = service.child.wait();
+    service.child = launch(&service.dir, &service.inbox, &[]);
+    service.wait();
+    assert_eq!(files(&service).state, GuardState::Off);
+    drop(events);
+    let events = service.events();
+
+    turn(&service, true);
+    assert_eq!(next(&events).outcome, Outcome::Quarantined);
+    assert!(!file.exists());
+    assert_eq!(files(&service).state, GuardState::On);
+}
+
+#[test]
 fn a_false_helper_cannot_harm_the_guard() {
     let service = Service::start_with(&["--expect-helper", "yes"]);
     eventually("the service did not start", Duration::from_secs(10), || Client::connect(&service.socket()).is_ok());
@@ -360,9 +387,9 @@ fn bad_websites_are_blocked_and_a_crash_never_leaves_anyone_offline() {
     assert_eq!(look_up(listen, "www.shop.test"), Some(0));
 
     // Turning it off and on.
-    service.ask(&Request::Links { on: false });
+    service.ask(&Request::Switch { guard: Switch::Links, on: false });
     eventually("turning off did not restore", long, || network() == original);
-    service.ask(&Request::Links { on: true });
+    service.ask(&Request::Switch { guard: Switch::Links, on: true });
     eventually("turning on did nothing", long, || network() != original);
 
     // Force-killed: the watchdog alone must bring the settings back.

@@ -8,13 +8,15 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PUBLIC_KEY: &str = include_str!("../../../rules/threat-pack.pub");
 /// Empty until the project has a public home. Then the list never updates by itself.
 const LINK: &str = include_str!("../../../rules/threat-pack.url");
 const UPDATE_EVERY: u64 = 24 * 3600;
 const RETRY_EVERY: u64 = 3600;
+/// Anyone on this computer may ask for an update, so asking often must cost nothing.
+const ASK_AGAIN: Duration = Duration::from_secs(60);
 const OLD_AFTER_DAYS: u64 = 14;
 
 pub struct Source {
@@ -41,6 +43,8 @@ pub struct Threats {
     engine: Mutex<Arc<Engine>>,
     sites: RwLock<DomainList>,
     loaded: Mutex<Option<Loaded>>,
+    /// When the newest list was last asked for. Held during a download, so only one runs at a time.
+    asked: Mutex<Option<Instant>>,
 }
 
 #[derive(Clone, Copy)]
@@ -48,6 +52,13 @@ struct Loaded {
     number: u64,
     sites: usize,
     fingerprints: usize,
+}
+
+/// Everything the built-in checks and a threat list recognise in files.
+pub fn engine_with(pack: &Pack) -> Result<Engine, String> {
+    let rules: Vec<(&str, &str)> = pack.rules.iter().map(|r| (r.name.as_str(), r.text.as_str())).collect();
+    Engine::with_pack(&rules, pack.muted.iter().cloned().collect(), HashList::parse(&pack.fingerprints))
+        .map_err(|e| e.to_string())
 }
 
 impl Threats {
@@ -58,6 +69,7 @@ impl Threats {
             engine: Mutex::new(Arc::new(Engine::builtin().map_err(|e| e.to_string())?)),
             sites: RwLock::default(),
             loaded: Mutex::default(),
+            asked: Mutex::default(),
         })
     }
 
@@ -120,7 +132,25 @@ impl Threats {
         }
     }
 
+    /// For someone who does not want to wait for the daily check. Returns whether the list changed.
+    pub fn update_now(&self) -> Result<bool, String> {
+        let link = self.source.link.as_ref().ok_or("this copy does not know where to find one.")?;
+        let number = || lock(&self.loaded).map_or(0, |list| list.number);
+        let before = number();
+        if lock(&self.asked).is_none_or(|when| when.elapsed() >= ASK_AGAIN) {
+            self.update(link)?;
+        }
+        Ok(number() > before)
+    }
+
     fn update(&self, link: &str) -> Result<(), String> {
+        let mut asked = lock(&self.asked);
+        self.download(link)?;
+        *asked = Some(Instant::now());
+        Ok(())
+    }
+
+    fn download(&self, link: &str) -> Result<(), String> {
         let part = self.downloaded.with_extension("part");
         // Only fetches. The signature, not the connection, decides whether the file is trusted.
         let output = Command::new("/usr/bin/curl")
@@ -150,10 +180,8 @@ impl Threats {
     }
 
     fn adopt(&self, pack: &Pack) -> bool {
-        let rules: Vec<(&str, &str)> = pack.rules.iter().map(|r| (r.name.as_str(), r.text.as_str())).collect();
-        let hashes = HashList::parse(&pack.fingerprints);
-        let fingerprints = hashes.len();
-        let engine = match Engine::with_pack(&rules, pack.muted.iter().cloned().collect(), hashes) {
+        let fingerprints = HashList::parse(&pack.fingerprints).len();
+        let engine = match engine_with(pack) {
             Ok(engine) => engine,
             Err(error) => {
                 eprintln!("{error}");

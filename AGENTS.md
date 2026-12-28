@@ -1,6 +1,6 @@
 # Haltward: start here
 
-**Purpose:** the entry point for any AI agent or person working on Haltward. **Status:** phases 0 to 4 built and installed on one Mac, see [STATUS](docs/STATUS.md).
+**Purpose:** the entry point for any AI agent or person working on Haltward. **Status:** phases 0 to 5 built, 0 to 4 installed on one Mac, see [STATUS](docs/STATUS.md).
 
 Haltward is a background guard for macOS, Windows and Linux. A Rust service detects malicious files, links and commands. A Tauri window shows what happened.
 
@@ -32,6 +32,14 @@ cargo test --workspace
 python3 scripts/check_docs.py
 ```
 
+For the window, run these in `app` (once `npm ci` has run), and the three cargo checks again in `app/src-tauri`, which is its own workspace:
+
+```bash
+npm run check
+npm test
+npm run tauri build
+```
+
 On a computer where Haltward is installed, two tests fail because the real guard stops their fake attacks first: `dangerous_commands_end_and_ordinary_ones_carry_on` and `preview_reports_new_and_already_running_commands_without_touching_anything`. GitHub runs them without it.
 
 To look for false alarms, feed real scripts to the tuning aid:
@@ -46,7 +54,7 @@ To try the service without admin rights or touching real programs, run a copy th
 cargo run -p haltwardd -- --data /tmp/haltward-test --only-under $$ --watch /tmp/haltward-inbox
 ```
 
-Point the terminal app at it with `HALTWARD_SOCKET=/tmp/haltward-test/socket`.
+Point the terminal app or the window at it with `HALTWARD_SOCKET=/tmp/haltward-test/socket`.
 
 ## Map
 
@@ -66,3 +74,4 @@ Point the terminal app at it with `HALTWARD_SOCKET=/tmp/haltward-test/socket`.
 | [Plan, phases 0 to 2](docs/superpowers/plans/2026-12-27-phases-0-to-2.md) | The detailed tasks |
 | [Plan, phase 3](docs/superpowers/plans/2026-12-27-phase-3.md) | The Mac background service |
 | [Plan, phase 4](docs/superpowers/plans/2026-12-27-phase-4.md) | The DNS guard and threat list |
+| [Plan, phase 5](docs/superpowers/plans/2026-12-28-phase-5.md) | The window, tray and first run |
