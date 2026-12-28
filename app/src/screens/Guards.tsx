@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { explain, isFault, type SwitchName } from "../bridge";
 import { useGuard } from "../guard";
 import { Bone, Handoff } from "../ui/Handoff";
@@ -18,16 +18,22 @@ const about: { id: SwitchName; name: string; what: string; without: string }[] =
 
 export function Guards() {
   const { bridge, status, running, refresh, say } = useGuard();
-  const [asking, setAsking] = useState<SwitchName | null>(null);
-  const [wanted, setWanted] = useState<{ id: SwitchName; on: boolean } | null>(null);
+  const [wanted, setWanted] = useState<{ id: string; on: boolean } | null>(null);
+  const [terminal, setTerminal] = useState<boolean | null>(null);
   const [update, setUpdate] = useState<Progress>({ kind: "idle" });
 
-  const turn = async (id: SwitchName, on: boolean) => {
-    setAsking(null);
+  useEffect(() => {
+    let left = false;
+    bridge.terminal().then((on) => !left && setTerminal(on), () => {});
+    return () => {
+      left = true;
+    };
+  }, [bridge]);
+
+  const turn = async (id: string, on: boolean, change: () => Promise<unknown>) => {
     setWanted({ id, on });
     try {
-      await bridge.admin({ do: "switch", guard: id, on });
-      await refresh();
+      await change();
     } catch (error) {
       if (!isFault(error) || error.kind !== "cancelled") say(explain(error));
     }
@@ -51,49 +57,46 @@ export function Guards() {
   return (
     <>
       <h1 className="page-title">Guards</h1>
-      <p className="page-note">Changing a guard needs your computer password, so nothing else can do it for you.</p>
+      <p className="page-note">Changing Commands, Files or Links needs your computer password, so nothing else can do it for you.</p>
       <Handoff ready={status !== null} skeleton={<GuardsSkeleton />}>
         {about.map(({ id, name, what, without }) => {
           const guard = status?.guards.find((guard) => guard.name === name);
           if (!guard) return null;
-          const on = wanted?.id === id ? wanted.on : guard.state !== "off";
+          const change = (on: boolean) => async () => {
+            await bridge.admin({ do: "switch", guard: id, on });
+            await refresh();
+          };
           return (
-            <section key={id} className="setting">
-              <div>
-                <h2 id={`${id}-name`}>{name}</h2>
-                <p id={`${id}-about`}>
-                  {what} {guard.state !== "on" && guard.state !== "off" && `${stateWord[guard.state]}. ${clean(guard.detail)}`}
-                </p>
-              </div>
-              <Switch
-                checked={on}
-                busy={wanted !== null}
-                labelledBy={`${id}-name`}
-                describedBy={`${id}-about`}
-                onChange={(next) => (next ? turn(id, true) : setAsking(asking === id ? null : id))}
-              />
-              <AnimatePresence initial={false}>
-                {asking === id && (
-                  <motion.div
-                    className="setting-more"
-                    initial={{ height: 0, opacity: 0 }}
-                    animate={{ height: "auto", opacity: 1 }}
-                    exit={{ height: 0, opacity: 0 }}
-                    transition={{ duration: 0.2, ease: "easeOut" }}
-                  >
-                    <div>
-                      <p>{without}</p>
-                      <HoldButton action="turn off" onConfirm={() => turn(id, false)} />
-                      <Squircle as="button" radius={18} className="button" onClick={() => setAsking(null)}>
-                        Keep it on
-                      </Squircle>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </section>
+            <GuardRow
+              key={id}
+              id={id}
+              name={name}
+              on={wanted?.id === id ? wanted.on : guard.state !== "off"}
+              busy={wanted !== null}
+              without={without}
+              onTurn={(on) => turn(id, on, change(on))}
+            >
+              {what} {guard.state !== "on" && guard.state !== "off" && `${stateWord[guard.state]}. ${clean(guard.detail)}`}
+            </GuardRow>
           );
         })}
+        {terminal !== null && (
+          <GuardRow
+            id="terminal"
+            name="Terminal"
+            on={wanted?.id === "terminal" ? wanted.on : terminal}
+            busy={wanted !== null}
+            without="Dangerous commands will be stopped after they start, not before. A very quick one can get through."
+            onTurn={(on) =>
+              turn("terminal", on, async () => {
+                say(await bridge.setTerminal(on));
+                setTerminal(on);
+              })
+            }
+          >
+            Checks a command when you press Enter, before it runs. Works in terminal windows you open from then on.
+          </GuardRow>
+        )}
         {list && (
           <section className="setting">
             <div>
@@ -107,6 +110,51 @@ export function Guards() {
         )}
       </Handoff>
     </>
+  );
+}
+
+type Row = { id: string; name: string; on: boolean; busy: boolean; without: string; onTurn: (on: boolean) => void; children: ReactNode };
+
+/** Turning on is one click. Turning off says what is lost and needs a hold. */
+function GuardRow({ id, name, on, busy, without, onTurn, children }: Row) {
+  const [asking, setAsking] = useState(false);
+  const turn = (next: boolean) => {
+    setAsking(false);
+    onTurn(next);
+  };
+  return (
+    <section className="setting">
+      <div>
+        <h2 id={`${id}-name`}>{name}</h2>
+        <p id={`${id}-about`}>{children}</p>
+      </div>
+      <Switch
+        checked={on}
+        busy={busy}
+        labelledBy={`${id}-name`}
+        describedBy={`${id}-about`}
+        onChange={(next) => (next ? turn(true) : setAsking(!asking))}
+      />
+      <AnimatePresence initial={false}>
+        {asking && (
+          <motion.div
+            className="setting-more"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2, ease: "easeOut" }}
+          >
+            <div>
+              <p>{without}</p>
+              <HoldButton action="turn off" onConfirm={() => turn(false)} />
+              <Squircle as="button" radius={18} className="button" onClick={() => setAsking(false)}>
+                Keep it on
+              </Squircle>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </section>
   );
 }
 

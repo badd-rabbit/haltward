@@ -279,10 +279,23 @@ pub fn open_folder(path: &Path) -> Result<OwnedFd, QuarantineError> {
     Ok(folder)
 }
 
+/// Opens an ordinary file by its full path, refusing links at every step like `open_folder`, but in one call.
+pub fn open_path(path: &Path) -> Result<File, QuarantineError> {
+    let file = rustix::fs::open(
+        path,
+        OFlags::RDONLY | OFlags::NOFOLLOW_ANY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    ordinary(file)
+}
+
 /// Opens an ordinary file. `NONBLOCK` keeps a named pipe from hanging the service.
 pub fn open_file(folder: &OwnedFd, name: &OsStr) -> Result<File, QuarantineError> {
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let file = rustix::fs::openat(folder, name, flags, Mode::empty())?;
+    ordinary(rustix::fs::openat(folder, name, flags, Mode::empty())?)
+}
+
+fn ordinary(file: OwnedFd) -> Result<File, QuarantineError> {
     if FileType::from_raw_mode(rustix::fs::fstat(&file)?.st_mode) != FileType::RegularFile {
         return Err(QuarantineError::Changed);
     }
@@ -304,6 +317,21 @@ fn fingerprint_of(file: &mut File) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_ordinary_files_without_links_on_the_way_are_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir(root.join("folder")).unwrap();
+        fs::write(root.join("folder/file"), "x").unwrap();
+        std::os::unix::fs::symlink(root.join("folder"), root.join("linked")).unwrap();
+        std::os::unix::fs::symlink(root.join("folder/file"), root.join("link")).unwrap();
+        assert!(std::process::Command::new("/usr/bin/mkfifo").arg(root.join("pipe")).status().unwrap().success());
+        assert!(open_path(&root.join("folder/file")).is_ok());
+        for refused in ["linked/file", "link", "folder", "pipe", "missing"] {
+            assert!(open_path(&root.join(refused)).is_err(), "{refused}");
+        }
+    }
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     struct Setup {

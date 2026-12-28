@@ -4,9 +4,11 @@ mod messages;
 mod preview;
 #[cfg(target_os = "macos")]
 mod service;
+#[cfg(target_os = "macos")]
+mod shell;
 
 use clap::{Parser, Subcommand};
-use haltward_engine::{Engine, Verdict, analyze_command};
+use haltward_engine::{Engine, ScanError, Verdict, analyze_command};
 use serde_json::json;
 use std::io::Read;
 use std::path::PathBuf;
@@ -64,7 +66,12 @@ enum Action {
         count: bool,
     },
     /// Judge a command without running it. Reads it from standard input if not given.
-    CheckCommand { command: Option<String> },
+    CheckCommand {
+        command: Option<String>,
+        /// For the shell add-on: quick, silent when clear, and exit code 1 only for dangerous commands.
+        #[arg(long, hide = true, conflicts_with = "command")]
+        hook: bool,
+    },
     /// Show what is protecting this computer.
     Status,
     /// Show what Haltward found and did.
@@ -85,6 +92,9 @@ enum Action {
         #[command(subcommand)]
         action: LinksAction,
     },
+    /// Check commands before they run, in your own terminal.
+    #[cfg(target_os = "macos")]
+    Shell { state: Option<OnOff> },
     /// Shows notifications. Started by the system.
     #[cfg(target_os = "macos")]
     #[command(hide = true)]
@@ -181,6 +191,9 @@ fn other(cli: Cli) -> Result<u8, String> {
         }
         Some(Action::Guard { name, state }) => guard(name, state),
         Some(Action::Links { action }) => links(action),
+        Some(Action::Shell { state: Some(OnOff::On) }) => shell::on(),
+        Some(Action::Shell { state: Some(OnOff::Off) }) => shell::off(),
+        Some(Action::Shell { state: None }) => shell::status(),
         Some(Action::Notifier { print }) => service::notify(print),
         _ => match (cli.stage, cli.install) {
             (Some(root), true) => install::stage(&root, None),
@@ -204,7 +217,8 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.action {
         Some(Action::Scan { paths, json, count }) => scan(&paths, json, count),
-        Some(Action::CheckCommand { command }) => check_command(command),
+        Some(Action::CheckCommand { hook: true, .. }) => check_entered(),
+        Some(Action::CheckCommand { command, .. }) => check_command(command),
         None if cli.r#try => preview::run(&cli.paths, cli.seconds.map(Duration::from_secs)),
         _ => other(cli),
     };
@@ -240,6 +254,7 @@ fn scan(paths: &[PathBuf], json: bool, count: bool) -> Result<u8, String> {
     }
     let engine = engine()?;
     let (mut checked, mut skipped, mut worst) = (0u64, 0u64, Verdict::Clear);
+    let mut kept_private = false;
     for root in paths {
         engine.scan_tree(root, &mut |path, result| match result {
             Ok(report) => {
@@ -253,6 +268,7 @@ fn scan(paths: &[PathBuf], json: bool, count: bool) -> Result<u8, String> {
             }
             Err(error) => {
                 skipped += 1;
+                kept_private |= matches!(error, ScanError::KeptPrivate);
                 if json {
                     println!("{}", json!({"path": path.to_string_lossy(), "error": error.to_string()}));
                 } else {
@@ -267,6 +283,9 @@ fn scan(paths: &[PathBuf], json: bool, count: bool) -> Result<u8, String> {
     }
     if !json {
         println!("{}", messages::scan_summary(checked, skipped, worst));
+        if kept_private {
+            println!("{}", messages::KEPT_PRIVATE);
+        }
     }
     Ok(match worst {
         Verdict::Clear if skipped > 0 => 2,
@@ -274,15 +293,45 @@ fn scan(paths: &[PathBuf], json: bool, count: bool) -> Result<u8, String> {
     })
 }
 
+fn from_input() -> Result<String, String> {
+    let mut bytes = vec![];
+    // One byte over the engine's limit is enough for it to say "too long".
+    std::io::stdin().take(1_000_001).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The longest a terminal waits before the command runs anyway.
+const PATIENCE: Duration = Duration::from_millis(50);
+
+fn check_entered() -> Result<u8, String> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if let Ok(command) = from_input() {
+            let report = analyze_command(&command);
+            let _ = sender.send((command, report));
+        }
+    });
+    let Ok((command, report)) = receiver.recv_timeout(PATIENCE) else {
+        println!("{}", messages::NOT_IN_TIME);
+        return Ok(0);
+    };
+    if let Some(message) = messages::entered_command(&report) {
+        println!("{message}");
+    }
+    if report.verdict() != Verdict::Dangerous {
+        return Ok(0);
+    }
+    #[cfg(target_os = "macos")]
+    service::tell_entered(command);
+    #[cfg(not(target_os = "macos"))]
+    drop(command);
+    Ok(1)
+}
+
 fn check_command(command: Option<String>) -> Result<u8, String> {
     let command = match command {
         Some(command) => command,
-        None => {
-            let mut bytes = vec![];
-            // One byte over the engine's limit is enough for it to say "too long".
-            std::io::stdin().take(1_000_001).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-            String::from_utf8_lossy(&bytes).into_owned()
-        }
+        None => from_input()?,
     };
     let report = analyze_command(&command);
     println!("{}", messages::typed_command(&report));

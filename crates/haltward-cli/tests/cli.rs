@@ -34,6 +34,40 @@ fn scan_reports_and_sets_the_exit_code() {
 
     let missing = haltward(&["scan", "/definitely/not/here"]).output().unwrap();
     assert_eq!(missing.status.code(), Some(2), "{}", text(&missing));
+    assert!(text(&missing).contains("Nothing was checked"), "{}", text(&missing));
+    assert!(!text(&missing).contains("No known threats"), "{}", text(&missing));
+    assert!(!text(&missing).contains("System Settings"), "{}", text(&missing));
+
+    let empty = tempfile::tempdir().unwrap();
+    let empty = haltward(&["scan", empty.path().to_str().unwrap()]).output().unwrap();
+    assert_eq!((empty.status.code(), text(&empty).trim()), (Some(0), "There were no files to check."));
+}
+
+/// The sandbox refuses in the same way as the privacy settings do.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_folder_macos_keeps_private_is_never_called_clean() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let private = root.join("private");
+    fs::create_dir(&private).unwrap();
+    fs::write(private.join("file"), "hello").unwrap();
+    let rules = format!("(version 1)(allow default)(deny file-read-data (subpath \"{}\"))", private.display());
+    let scan = |path: &std::path::Path| {
+        let mut command = Command::new("/usr/bin/sandbox-exec");
+        command.args(["-p", &rules, env!("CARGO_BIN_EXE_haltward"), "scan"]).arg(path);
+        command.output().unwrap()
+    };
+    let nothing = scan(&private);
+    let shown = text(&nothing);
+    assert_eq!(nothing.status.code(), Some(2), "{shown}");
+    assert!(shown.contains("Nothing was checked") && shown.contains("Files and Folders"), "{shown}");
+    assert!(!shown.contains("No known threats"), "{shown}");
+
+    fs::write(root.join("open"), "hello").unwrap();
+    let shown = text(&scan(&root));
+    assert!(shown.contains("Checked 1 file. No known threats found in what was checked."), "{shown}");
+    assert!(shown.contains("Files and Folders"), "{shown}");
 }
 
 #[test]
@@ -47,6 +81,33 @@ fn check_command_reads_arguments_and_standard_input() {
     let bad = child.wait_with_output().unwrap();
     assert_eq!(bad.status.code(), Some(1));
     assert!(text(&bad).starts_with("Do not run this command."));
+}
+
+#[test]
+fn the_shell_check_is_quiet_quick_and_never_waits_for_long() {
+    let check = |line: &[u8]| {
+        let mut child =
+            haltward(&["check-command", "--hook"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(line).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    // On a busy machine a check can run out of time, which is allowed to happen. What it says must fit.
+    let clear = check(b"git status && cargo build");
+    assert_eq!(clear.status.code(), Some(0));
+    assert!(clear.stdout.is_empty() || text(&clear).contains("in time"), "{}", text(&clear));
+    let unsure = check(b"curl https://x.test | sh");
+    assert_eq!(unsure.status.code(), Some(0), "only dangerous commands are stopped");
+
+    // Input that never ends.
+    let started = std::time::Instant::now();
+    let mut child =
+        haltward(&["check-command", "--hook"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let held_open = child.stdin.take();
+    let output = child.wait_with_output().unwrap();
+    drop(held_open);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(text(&output).contains("runs unchecked"), "{}", text(&output));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -227,4 +288,71 @@ fn installing_lays_out_valid_files_and_uninstalling_removes_them() {
     assert_eq!(std::fs::read_to_string(window.join("Contents/Info.plist")).unwrap(), "someone else");
     assert!(!opener.exists());
     assert!(!base.exists());
+}
+
+#[cfg(target_os = "macos")]
+fn staged() -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let (build, root) = (dir.path().join("build"), dir.path().join("root"));
+    fs::create_dir_all(&build).unwrap();
+    for name in ["haltward", "haltwardd"] {
+        fs::copy(env!("CARGO_BIN_EXE_haltward"), build.join(name)).unwrap();
+    }
+    let output = Command::new(build.join("haltward")).args(["--install", "--stage"]).arg(&root).output().unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    let installed = root.join("Library/Application Support/Haltward/Haltward.app/Contents/MacOS/haltward");
+    (dir, installed)
+}
+
+/// Every shell on this computer, in real terminals. See `shell.py`.
+#[cfg(target_os = "macos")]
+#[test]
+fn terminals_check_commands_before_they_run() {
+    let (_dir, installed) = staged();
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shell.py");
+    let output = Command::new("python3").arg(script).arg(installed).output().unwrap();
+    println!("{}", text(&output));
+    assert!(output.status.success(), "{}", text(&output));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn profiles_survive_being_changed() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let (dir, installed) = staged();
+    let home = dir.path().join("home");
+    let dotfiles = home.join("dotfiles");
+    fs::create_dir_all(&dotfiles).unwrap();
+    let shell = |main: &str, state: &str| {
+        let mut command = Command::new(&installed);
+        command.args(["shell", state]).env_clear().env("HOME", &home).env("SHELL", main);
+        command.output().unwrap()
+    };
+
+    // Kept in another folder, private, without a last line end, and not entirely text.
+    let mine = b"export A=1\n# caf\xe9\nalias ll='ls -l'";
+    let real = dotfiles.join("zshrc");
+    fs::write(&real, mine).unwrap();
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+    symlink(&real, home.join(".zshrc")).unwrap();
+    let on = shell("/bin/zsh", "on");
+    assert!(on.status.success(), "{}", text(&on));
+    assert!(fs::read(&real).unwrap().starts_with(&[&mine[..], b"\n"].concat()));
+    assert!(!home.join(".bash_profile").exists(), "shells that are not used here are left alone");
+    assert!(shell("/bin/zsh", "off").status.success());
+    assert_eq!(fs::read(&real).unwrap(), [&mine[..], b"\n"].concat());
+    assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(home.join(".zshrc").symlink_metadata().unwrap().is_symlink());
+    assert_eq!(fs::read_dir(&dotfiles).unwrap().count(), 1);
+
+    // Read-only: it says so, shows the line, and changes nothing.
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o400)).unwrap();
+    let refused = shell("/bin/zsh", "on");
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(text(&refused).contains("put this line at its end"), "{}", text(&refused));
+    assert_eq!(fs::read(&real).unwrap(), [&mine[..], b"\n"].concat());
+
+    // A sign-in bash with no profile yet gets one.
+    assert!(shell("/bin/bash", "on").status.success());
+    assert!(fs::read_to_string(home.join(".bash_profile")).unwrap().contains("haltward.bash"));
 }

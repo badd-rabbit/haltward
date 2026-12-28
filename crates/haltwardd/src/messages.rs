@@ -22,6 +22,12 @@ pub fn command_stopped(report: &Report, command: &str, user: u32) -> Event {
     event(report, Outcome::Stopped, "We stopped a dangerous command", body, &redact(command), user)
 }
 
+pub fn command_prevented(report: &Report, command: &str, user: u32) -> Event {
+    let body =
+        format!("{} We stopped it before it ran. If you pasted it from a website, close that page.", reason(report));
+    event(report, Outcome::Stopped, "We stopped a dangerous command", body, &redact(command), user)
+}
+
 pub fn command_not_stopped(report: &Report, command: &str, why: &str, user: u32) -> Event {
     let body = format!(
         "{} We could not stop it because {why}. Disconnect from the internet and check this computer with your antivirus app.",

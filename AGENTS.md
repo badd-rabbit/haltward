@@ -1,6 +1,6 @@
 # Haltward: start here
 
-**Purpose:** the entry point for any AI agent or person working on Haltward. **Status:** phases 0 to 5 built, 0 to 4 installed on one Mac, see [STATUS](docs/STATUS.md).
+**Purpose:** the entry point for any AI agent or person working on Haltward. **Status:** phases 0 to 6 built, 0 to 5 installed on one Mac, see [STATUS](docs/STATUS.md).
 
 Haltward is a background guard for macOS, Windows and Linux. A Rust service detects malicious files, links and commands. A Tauri window shows what happened.
 
@@ -75,3 +75,4 @@ Point the terminal app or the window at it with `HALTWARD_SOCKET=/tmp/haltward-t
 | [Plan, phase 3](docs/superpowers/plans/2026-12-27-phase-3.md) | The Mac background service |
 | [Plan, phase 4](docs/superpowers/plans/2026-12-27-phase-4.md) | The DNS guard and threat list |
 | [Plan, phase 5](docs/superpowers/plans/2026-12-28-phase-5.md) | The window, tray and first run |
+| [Plan, phase 6](docs/superpowers/plans/2026-12-28-phase-6.md) | The shell add-on |

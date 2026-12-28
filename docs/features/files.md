@@ -8,8 +8,8 @@ Each file is compared with known fingerprints (SHA-256) and YARA rules. A rule l
 
 - Links are not followed. Pipes, devices and undownloaded cloud files are skipped.
 - Files over 64 MB are read in pieces. Each check stops after 30 seconds.
-- Anything skipped or unreadable is reported as not checked.
+- Anything skipped or unreadable is reported as not checked. A scan that could read nothing says so, and never that no threats were found. If the privacy settings of macOS are the reason, it explains how to allow access.
 
 On macOS, new files in Downloads and Desktop reach the service through a [helper](../decisions/0003-private-folders-on-macos.md). On Windows and Linux the service will read them itself.
 
-**Limits:** `haltward scan` recognises only the EICAR test file, because it does not use the threat list yet. The service does. Archives are not opened. Matches with rules from the list only notify.
+**Limits:** `haltward scan` uses the threat list only where Haltward is installed. Archives are not opened. Matches with rules from the list only notify.

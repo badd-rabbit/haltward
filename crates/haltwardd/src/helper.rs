@@ -3,7 +3,7 @@
 
 use crate::files::{Access, Folders, real};
 use crate::handover::{FromHelper, Link, ToHelper};
-use crate::quarantine::{open_file, open_folder};
+use crate::quarantine::{open_folder, open_path};
 use haltward_ipc::Request;
 use rustix::fs::{AtFlags, XattrFlags};
 use std::fs::{self, File, OpenOptions, Permissions};
@@ -73,7 +73,7 @@ fn hand_over(link: &Link, path: &Path) -> io::Result<()> {
         if fs::symlink_metadata(&path).ok()?.st_flags() & ONLY_IN_CLOUD != 0 {
             return None;
         }
-        let file = open_file(&open_folder(path.parent()?).ok()?, path.file_name()?).ok()?;
+        let file = open_path(&path).ok()?;
         Some((path, file))
     };
     // Already gone, or not ours to open.

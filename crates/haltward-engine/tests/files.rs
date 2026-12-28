@@ -116,6 +116,8 @@ fn an_open_file_is_checked_from_its_start_whatever_its_size() {
     use std::io::{Seek, SeekFrom};
     let dir = tempfile::tempdir().unwrap();
     let engine = Engine::new("rule mark { strings: $a = \"MARK\" condition: $a at 0 }", HashList::default()).unwrap();
+    // One checker for all, as the guard does.
+    let mut checker = engine.checker();
     for size in [10, 65 * 1024 * 1024] {
         let path = dir.path().join(size.to_string());
         let mut bytes = vec![7u8; size];
@@ -123,9 +125,9 @@ fn an_open_file_is_checked_from_its_start_whatever_its_size() {
         fs::write(&path, &bytes).unwrap();
         let mut file = fs::File::open(&path).unwrap();
         file.seek(SeekFrom::End(0)).unwrap();
-        let (open, named) = (engine.scan_open(&file).unwrap(), engine.scan_file(&path).unwrap());
+        let (open, named) = (checker.scan_open(&file).unwrap(), engine.scan_file(&path).unwrap());
         assert_eq!(open.findings[0].rule, "mark", "{size}");
         assert_eq!(open.fingerprint, named.fingerprint);
     }
-    assert!(matches!(engine.scan_open(&fs::File::open(dir.path()).unwrap()), Err(ScanError::NotAFile)));
+    assert!(matches!(checker.scan_open(&fs::File::open(dir.path()).unwrap()), Err(ScanError::NotAFile)));
 }

@@ -9,15 +9,16 @@
 | Home | Says in one sentence whether the computer is guarded, and scans Downloads, a folder or files |
 | Activity | What Haltward found and did, with filters. A blocked website can be trusted from here |
 | Quarantine | Delete or restore locked-away files by holding a button |
-| Guards | A switch for commands, files and links. Looks for a newer threat list |
+| Guards | A switch for commands, files, links and the [terminal check](shell-addon.md). Looks for a newer threat list |
 | Settings | Look, menu bar icon, uninstaller |
-| First run | Explains Haltward, installs the guard, helps with the macOS questions |
+| First run | Explains Haltward, installs the guard, helps with the macOS questions, offers the terminal check |
 | Menu bar | A small gate: shut when everything is guarded, lifted when something is off or needs attention. Closing it does not stop the guard |
 
 ## How it behaves
 
 - It asks the guard every three seconds while visible, and at once when something happens. When the guard stops, the window says so and recovers by itself.
 - Turning a guard on or off, restoring a file and trusting a website open the macOS password question. Only the installed command, which only an administrator can change, runs with that password. The first install is the exception: it runs the `haltward` built next to the window.
+- The terminal check needs no password, because it changes only this person's own profile.
 - Closing the password question changes nothing and shows no error.
 - Hold buttons also work by holding Space or Enter. A screen reader or switch device can press twice within five seconds instead.
 - A scan never moves or deletes anything. One that was stopped is never called clear.

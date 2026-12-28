@@ -2,15 +2,16 @@ use crate::files::{Access, Folders, real};
 use crate::helpers::Helpers;
 use crate::history::History;
 use crate::links::Links;
-use crate::quarantine::Quarantine;
+use crate::quarantine::{Quarantine, open_path};
+use crate::seen::{Key, Seen};
 use crate::threats::{Source, Threats};
-use crate::{lock, messages, server};
-use haltward_engine::{DomainList, Report, Verdict, analyze_program};
+use crate::{lock, messages, seen, server};
+use haltward_engine::{Checker, DomainList, Engine, Report, Verdict, analyze_command, analyze_program};
 use haltward_ipc::{Event, Guard, GuardState, Request, Response, Status, Switch};
 use haltward_platform::{ProcessEvent, ProcessWatcher, StopError, stop};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, DirBuilder};
+use std::fs::{self, DirBuilder, File};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
@@ -23,6 +24,9 @@ const LOOK_EVERY: Duration = Duration::from_millis(25);
 /// The same uncertain thing is mentioned once in this time.
 const REPEAT_UNSURE: Duration = Duration::from_secs(600);
 const REPEAT_DANGEROUS: Duration = Duration::from_secs(60);
+/// Files that passed. See `seen.rs`.
+const SEEN: &str = "seen";
+const SAVE_SEEN: Duration = Duration::from_secs(300);
 const CHECK_HELPER: Duration = Duration::from_secs(30);
 pub const TURNED_OFF: &str = "It is turned off.";
 const MOST_REMEMBERED: usize = 1000;
@@ -103,6 +107,7 @@ pub struct Service {
     pub expects_helper: bool,
     history: Mutex<History>,
     allowed: Mutex<Vec<Allowed>>,
+    seen: Mutex<Seen>,
     listeners: Mutex<Vec<(u32, SyncSender<Event>)>>,
     mentioned: Mutex<HashMap<String, Instant>>,
     since: u64,
@@ -127,6 +132,7 @@ pub fn run(config: Config) -> Result<(), String> {
     let service = Arc::new(Service {
         history: Mutex::new(History::open(&config.data)),
         allowed: Mutex::new(allowed.unwrap_or_default()),
+        seen: Mutex::new(Seen::open(&config.data.join(SEEN))),
         listeners: Mutex::default(),
         mentioned: Mutex::default(),
         since: crate::now(),
@@ -154,6 +160,7 @@ pub fn run(config: Config) -> Result<(), String> {
         let (service, links) = (Arc::clone(&service), config.links.clone());
         move || {
             service.stopping.store(true, Ordering::SeqCst);
+            service.save_seen();
             // The watchdog would do this too, but a few seconds later.
             if let Some(Err(error)) = links.as_ref().map(|links| links.restore(&service.data)) {
                 eprintln!("The DNS settings could not be restored: {error}");
@@ -228,6 +235,16 @@ impl Service {
                     Switch::Links => "Links",
                 };
                 Response::Done(format!("{what} are {}.", if on { "checked again" } else { "no longer checked" }))
+            }
+            Request::Typed { command } => {
+                let report = analyze_command(&command);
+                if report.verdict() == Verdict::Dangerous
+                    && self.is_news(format!("{user} typed {command}"), REPEAT_DANGEROUS)
+                {
+                    // The terminal has already said so.
+                    self.record(&messages::command_prevented(&report, &command, user), false);
+                }
+                Response::Done(String::new())
             }
             Request::UpdateThreats => match self.threats.update_now() {
                 Ok(true) => Response::Done("Haltward now uses the newest threat list.".into()),
@@ -307,6 +324,36 @@ impl Service {
         if let Err(error) = saved.and_then(|()| fs::rename(&fresh, &path)) {
             eprintln!("{name} could not be saved: {error}");
         }
+    }
+
+    fn save_seen(&self) {
+        let changes = lock(&self.seen).take_changes();
+        if let Some(Err(error)) = changes.map(|bytes| seen::save(&self.data.join(SEEN), &bytes)) {
+            eprintln!("{SEEN} could not be saved: {error}");
+        }
+    }
+
+    /// Checks an open file, unless it passed before in this very state. Returns nothing when there is no more to do.
+    pub fn check(&self, engine: &Arc<Engine>, checker: &mut Checker<'_>, file: &File) -> Option<Report> {
+        let key = || file.metadata().ok().map(|info| Key::of(&info));
+        let before = key()?;
+        // While a new list takes over, one more file may still be checked with the old one.
+        let is_current = self.threats.is_current(engine);
+        if is_current
+            && let Some(start) = lock(&self.seen).find(engine.rules_id(), before)
+            && !engine.may_know(start)
+        {
+            return None;
+        }
+        let report = checker.scan_open(file).ok()?;
+        if !report.findings.is_empty() {
+            return Some(report);
+        }
+        // A file that changed meanwhile was not fully checked.
+        if let Some(start) = report.fingerprint_start.filter(|_| is_current && key() == Some(before)) {
+            lock(&self.seen).add(engine.rules_id(), before, start);
+        }
+        None
     }
 
     pub fn record(&self, event: &Event, announce: bool) {
@@ -432,42 +479,53 @@ impl Service {
                 return;
             }
         };
-        let mut engine = self.threats.engine();
+        self.threats.wait_until_settled();
         let mut checked_helper = Instant::now();
+        let mut saved = Instant::now();
         let mut missed = false;
         loop {
-            if !lock(&self.settings).files {
-                missed |= folders.next().is_some();
-                // Known before it is turned on again, so it never looks broken for a moment.
-                self.show_access(folders.access());
-                continue;
-            }
-            if std::mem::take(&mut missed) {
-                folders.check_again();
-            }
-            let latest = self.threats.engine();
-            if !Arc::ptr_eq(&engine, &latest) {
-                // A new threat list may recognise files that passed before.
-                engine = latest;
-                folders.check_again();
-            }
-            if let Some(path) = folders.next() {
-                if let Ok(report) = engine.scan_file(&path) {
-                    let user = person(fs::symlink_metadata(&path).ok().map(|m| m.uid()));
-                    self.judge_file(&path, real(&path).as_deref(), &report, user, |fingerprint| {
-                        let held = self.quarantine.hold(&path, fingerprint, messages::reason(&report));
-                        // A file that has gone by itself needs no message.
-                        held.map(drop).map_err(|error| path.exists().then(|| error.to_string()))
-                    });
+            let engine = self.threats.engine();
+            let mut checker = engine.checker();
+            // A new threat list may recognise files that passed before.
+            while Arc::ptr_eq(&engine, &self.threats.engine()) {
+                if !lock(&self.settings).files {
+                    missed |= folders.next().is_some();
+                    // Known before it is turned on again, so it never looks broken for a moment.
+                    self.show_access(folders.access());
+                    continue;
                 }
-            } else {
-                self.show_access(folders.access());
+                if std::mem::take(&mut missed) {
+                    folders.check_again();
+                }
+                if let Some(path) = folders.next() {
+                    self.check_shared_file(&engine, &mut checker, &path);
+                } else {
+                    self.show_access(folders.access());
+                }
+                if checked_helper.elapsed() >= CHECK_HELPER {
+                    checked_helper = Instant::now();
+                    self.keep_helper_running();
+                }
+                if saved.elapsed() >= SAVE_SEEN {
+                    saved = Instant::now();
+                    self.save_seen();
+                }
             }
-            if checked_helper.elapsed() >= CHECK_HELPER {
-                checked_helper = Instant::now();
-                self.keep_helper_running();
-            }
+            folders.check_again();
         }
+    }
+
+    fn check_shared_file(&self, engine: &Arc<Engine>, checker: &mut Checker<'_>, path: &Path) {
+        let real = real(path);
+        // Already gone, or not an ordinary file.
+        let Some(file) = real.as_deref().and_then(|path| open_path(path).ok()) else { return };
+        let Some(report) = self.check(engine, checker, &file) else { return };
+        let user = person(file.metadata().ok().map(|info| info.uid()));
+        self.judge_file(path, real.as_deref(), &report, user, |fingerprint| {
+            let held = self.quarantine.hold(path, fingerprint, messages::reason(&report));
+            // A file that has gone by itself needs no message.
+            held.map(drop).map_err(|error| path.exists().then(|| error.to_string()))
+        });
     }
 
     fn show_access(&self, access: &Access) {

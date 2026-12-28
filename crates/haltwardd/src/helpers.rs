@@ -62,73 +62,77 @@ impl Service {
         let link = Link::new(stream);
         let connection = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
         let _present = Present { service: self, user, connection };
-        let mut engine = self.threats.engine();
+        self.threats.wait_until_settled();
         let mut missed = false;
         link.send(&ToHelper::Fine, None)?;
         loop {
-            match link.receive()? {
-                (FromHelper::Folders { access, asking }, _) => {
-                    let job = {
-                        let mut helpers = lock(&self.helpers);
-                        let helper = helpers.entry(user).or_insert_with(|| Helper {
-                            connection,
-                            access: Access::default(),
-                            asking: vec![],
-                            jobs: VecDeque::new(),
-                        });
-                        (helper.connection, helper.access, helper.asking) = (connection, access, asking);
-                        // Nothing can be put back before the person has allowed the folders.
-                        if helper.asking.is_empty() { helper.jobs.pop_front() } else { None }
-                    };
-                    let latest = self.threats.engine();
-                    if let Some(job) = job {
-                        self.restore_through(&link, job)?;
-                        link.send(&ToHelper::Fine, None)?;
-                    } else if Arc::ptr_eq(&engine, &latest) && !(missed && lock(&self.settings).files) {
-                        link.send(&ToHelper::Fine, None)?;
-                    } else {
-                        // A new threat list may recognise files that passed before, and files that arrived while
-                        // the guard was off have not been checked at all.
-                        missed = false;
-                        engine = latest;
-                        link.send(&ToHelper::CheckAgain, None)?;
-                    }
-                }
-                (FromHelper::File { path }, Some(file)) if is_plain(&path) => {
-                    if !lock(&self.settings).files {
-                        missed = true;
-                    } else if let Ok(report) = engine.scan_open(&file) {
-                        let mut broken = None;
-                        self.judge_file(&path, Some(&path), &report, user, |fingerprint| {
-                            let held = self
-                                .quarantine
-                                .hold_copy(&file, &path, fingerprint, messages::reason(&report), user)
-                                .map_err(|error| Some(error.to_string()))?;
-                            let answer = link.send(&ToHelper::Remove, None).and_then(|()| link.receive());
-                            match answer {
-                                Ok((FromHelper::Removed { error: None }, _)) => Ok(()),
-                                Ok((FromHelper::Removed { error }, _)) => {
-                                    let _ = self.quarantine.delete(&held.id, 0);
-                                    Err(error)
-                                }
-                                // The original may be gone already, so the copy stays.
-                                Ok(_) => {
-                                    broken = Some(io::ErrorKind::InvalidData.into());
-                                    Err(Some("the helper stopped answering".into()))
-                                }
-                                Err(error) => {
-                                    broken = Some(error);
-                                    Err(Some("the helper stopped answering".into()))
-                                }
-                            }
-                        });
-                        if let Some(error) = broken {
-                            return Err(error);
+            let engine = self.threats.engine();
+            let mut checker = engine.checker();
+            loop {
+                match link.receive()? {
+                    (FromHelper::Folders { access, asking }, _) => {
+                        let job = {
+                            let mut helpers = lock(&self.helpers);
+                            let helper = helpers.entry(user).or_insert_with(|| Helper {
+                                connection,
+                                access: Access::default(),
+                                asking: vec![],
+                                jobs: VecDeque::new(),
+                            });
+                            (helper.connection, helper.access, helper.asking) = (connection, access, asking);
+                            // Nothing can be put back before the person has allowed the folders.
+                            if helper.asking.is_empty() { helper.jobs.pop_front() } else { None }
+                        };
+                        let latest = self.threats.engine();
+                        if let Some(job) = job {
+                            self.restore_through(&link, job)?;
+                            link.send(&ToHelper::Fine, None)?;
+                        } else if Arc::ptr_eq(&engine, &latest) && !(missed && lock(&self.settings).files) {
+                            link.send(&ToHelper::Fine, None)?;
+                        } else {
+                            // A new threat list may recognise files that passed before, and files that arrived while
+                            // the guard was off have not been checked at all.
+                            missed = false;
+                            link.send(&ToHelper::CheckAgain, None)?;
+                            break;
                         }
                     }
-                    link.send(&ToHelper::Fine, None)?;
+                    (FromHelper::File { path }, Some(file)) if is_plain(&path) => {
+                        if !lock(&self.settings).files {
+                            missed = true;
+                        } else if let Some(report) = self.check(&engine, &mut checker, &file) {
+                            let mut broken = None;
+                            self.judge_file(&path, Some(&path), &report, user, |fingerprint| {
+                                let held = self
+                                    .quarantine
+                                    .hold_copy(&file, &path, fingerprint, messages::reason(&report), user)
+                                    .map_err(|error| Some(error.to_string()))?;
+                                let answer = link.send(&ToHelper::Remove, None).and_then(|()| link.receive());
+                                match answer {
+                                    Ok((FromHelper::Removed { error: None }, _)) => Ok(()),
+                                    Ok((FromHelper::Removed { error }, _)) => {
+                                        let _ = self.quarantine.delete(&held.id, 0);
+                                        Err(error)
+                                    }
+                                    // The original may be gone already, so the copy stays.
+                                    Ok(_) => {
+                                        broken = Some(io::ErrorKind::InvalidData.into());
+                                        Err(Some("the helper stopped answering".into()))
+                                    }
+                                    Err(error) => {
+                                        broken = Some(error);
+                                        Err(Some("the helper stopped answering".into()))
+                                    }
+                                }
+                            });
+                            if let Some(error) = broken {
+                                return Err(error);
+                            }
+                        }
+                        link.send(&ToHelper::Fine, None)?;
+                    }
+                    _ => return Err(io::ErrorKind::InvalidData.into()),
                 }
-                _ => return Err(io::ErrorKind::InvalidData.into()),
             }
         }
     }

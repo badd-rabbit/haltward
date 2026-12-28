@@ -21,6 +21,8 @@ pub struct Report {
     pub findings: Vec<Finding>,
     /// SHA-256 of a scanned file. Lets the quarantine confirm it moves the very file that was judged.
     pub fingerprint: Option<String>,
+    /// Its first 8 bytes, enough to remember a file that passed.
+    pub fingerprint_start: Option<u64>,
 }
 
 impl Report {

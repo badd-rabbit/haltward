@@ -39,6 +39,9 @@ export type Bridge = {
   stopScan(): Promise<void>;
   choices(): Promise<Choices>;
   saveChoices(choices: Choices): Promise<void>;
+  /** Whether commands are checked when Enter is pressed. Null when that cannot be told. */
+  terminal(): Promise<boolean | null>;
+  setTerminal(on: boolean): Promise<string>;
   openPrivacySettings(): Promise<void>;
   openUninstaller(): Promise<void>;
   onHappening(tell: () => void): () => void;

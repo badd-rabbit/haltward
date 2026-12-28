@@ -7,6 +7,7 @@ use haltward_pack::{MOST_PACKED, Pack};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
@@ -41,6 +42,8 @@ pub struct Threats {
     source: Source,
     downloaded: PathBuf,
     engine: Mutex<Arc<Engine>>,
+    /// The list on disk was tried, so `engine` is no longer about to change.
+    settled: AtomicBool,
     sites: RwLock<DomainList>,
     loaded: Mutex<Option<Loaded>>,
     /// When the newest list was last asked for. Held during a download, so only one runs at a time.
@@ -67,6 +70,7 @@ impl Threats {
             source,
             downloaded: data.join("threats.pack"),
             engine: Mutex::new(Arc::new(Engine::builtin().map_err(|e| e.to_string())?)),
+            settled: AtomicBool::new(false),
             sites: RwLock::default(),
             loaded: Mutex::default(),
             asked: Mutex::default(),
@@ -76,6 +80,18 @@ impl Threats {
     /// Stays valid while in use, even if a newer list arrives.
     pub fn engine(&self) -> Arc<Engine> {
         Arc::clone(&lock(&self.engine))
+    }
+
+    /// Loading takes about a second. Checking files without the list first would only mean checking them twice.
+    pub fn wait_until_settled(&self) {
+        while !self.settled.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// True for the engine in use, once the list on disk was loaded.
+    pub fn is_current(&self, engine: &Arc<Engine>) -> bool {
+        self.settled.load(Ordering::SeqCst) && Arc::ptr_eq(engine, &lock(&self.engine))
     }
 
     pub fn blocks(&self, site: &str) -> bool {
@@ -110,6 +126,7 @@ impl Threats {
             drop(found);
             self.adopt(&pack);
         }
+        self.settled.store(true, Ordering::SeqCst);
         let Some(link) = &self.source.link else {
             loop {
                 std::thread::park();

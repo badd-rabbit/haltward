@@ -3,25 +3,38 @@ use std::hash::{BuildHasher, RandomState};
 
 /// SHA-256 fingerprints of known malware, one hex value per line.
 #[derive(Clone, Debug, Default)]
-pub struct HashList(HashSet<[u8; 32]>);
+pub struct HashList {
+    all: HashSet<[u8; 32]>,
+    starts: HashSet<u64>,
+}
 
 impl HashList {
     /// Ignores blank lines, `#` comments and anything that is not a full SHA-256.
     pub fn parse(text: &str) -> Self {
-        Self(entries(text).filter_map(parse_sha256).collect())
+        let all: HashSet<_> = entries(text).filter_map(parse_sha256).collect();
+        Self { starts: all.iter().map(start_of).collect(), all }
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.all.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.all.is_empty()
     }
 
     pub fn contains(&self, hash: &[u8; 32]) -> bool {
-        self.0.contains(hash)
+        self.all.contains(hash)
     }
+
+    /// Whether a fingerprint with this start is listed. A yes can be a coincidence, a no is certain.
+    pub(crate) fn may_contain(&self, start: u64) -> bool {
+        self.starts.contains(&start)
+    }
+}
+
+pub(crate) fn start_of(hash: &[u8; 32]) -> u64 {
+    u64::from_le_bytes(std::array::from_fn(|at| hash[at]))
 }
 
 /// Known bad domains. Blocking a domain also blocks everything beneath it.
@@ -108,6 +121,6 @@ mod tests {
         let good = "ab".repeat(32);
         let list = HashList::parse(&format!("# feed\n{good}\nabcd\n{}\n{}\n", "zz".repeat(32), "é".repeat(32)));
         assert!(list.contains(&[0xab; 32]));
-        assert_eq!(list.0.len(), 1);
+        assert_eq!(list.len(), 1);
     }
 }

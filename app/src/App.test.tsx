@@ -28,6 +28,8 @@ function fake(change: Partial<Bridge> = {}) {
     stopScan: vi.fn(async () => {}),
     choices: vi.fn(async () => ({ look: "light" as const, menu_bar: true, welcomed: true })),
     saveChoices: vi.fn(async () => {}),
+    terminal: vi.fn(async (): Promise<boolean | null> => null),
+    setTerminal: vi.fn(async () => "Changed."),
     openPrivacySettings: vi.fn(async () => {}),
     openUninstaller: vi.fn(async () => {}),
     onHappening: vi.fn(() => () => {}),
@@ -111,6 +113,35 @@ describe("guards", () => {
   });
 });
 
+describe("the terminal", () => {
+  it("is turned on with a click, and off with a hold, without the password", async () => {
+    const { bridge } = fake({ terminal: vi.fn(async () => false) });
+    await show(bridge, "Guards");
+    fireEvent.click(await screen.findByRole("switch", { name: "Terminal" }));
+    await waitFor(() => expect(bridge.setTerminal).toHaveBeenCalledWith(true));
+    const button = screen.getByRole("switch", { name: "Terminal" });
+    await waitFor(() => expect(button.getAttribute("aria-checked")).toBe("true"));
+    await waitFor(() => expect(button.getAttribute("aria-disabled")).toBe("false"));
+    fireEvent.click(button);
+    expect(bridge.setTerminal).toHaveBeenCalledOnce();
+    confirmHold("turn off");
+    await waitFor(() => expect(bridge.setTerminal).toHaveBeenLastCalledWith(false));
+    expect(bridge.admin).not.toHaveBeenCalled();
+  });
+  it("stays off, with the reason, when it could not be changed", async () => {
+    const failed = vi.fn(() => Promise.reject({ kind: "failed", message: "The profile is locked." }));
+    await show(fake({ terminal: vi.fn(async () => false), setTerminal: failed }).bridge, "Guards");
+    fireEvent.click(await screen.findByRole("switch", { name: "Terminal" }));
+    expect(await screen.findByText("The profile is locked.")).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Terminal" }).getAttribute("aria-checked")).toBe("false");
+  });
+  it("is not shown when it cannot be told", async () => {
+    await show(fake().bridge, "Guards");
+    await screen.findByRole("switch", { name: "Links" });
+    expect(screen.queryByRole("switch", { name: "Terminal" })).toBeNull();
+  });
+});
+
 describe("quarantine", () => {
   it("deletes only after a confirmed hold", async () => {
     const { bridge } = fake();
@@ -156,6 +187,26 @@ describe("first run", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open Haltward" }));
     expect(bridge.saveChoices).toHaveBeenCalledWith({ look: "light", menu_bar: true, welcomed: true });
     expect(within(await screen.findByRole("main")).getByText("Your computer is guarded")).toBeTruthy();
+  });
+});
+
+describe("first run, the terminal", () => {
+  const first = () => fake({ terminal: vi.fn(async () => false), choices: vi.fn(async () => ({ look: "light" as const, menu_bar: true, welcomed: false })) });
+  it("is offered, and refusing leaves it off", async () => {
+    const { bridge } = first();
+    await show(bridge);
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Do you use the terminal?"));
+    fireEvent.click(screen.getByRole("button", { name: "No thanks" }));
+    expect(await screen.findByRole("button", { name: "Open Haltward" })).toBeTruthy();
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Your computer is guarded"));
+    expect(bridge.setTerminal).not.toHaveBeenCalled();
+  });
+  it("can be accepted", async () => {
+    const { bridge } = first();
+    await show(bridge);
+    fireEvent.click(await screen.findByRole("button", { name: "Check my commands" }));
+    expect(await screen.findByRole("button", { name: "Open Haltward" })).toBeTruthy();
+    expect(bridge.setTerminal).toHaveBeenCalledWith(true);
   });
 });
 

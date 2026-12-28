@@ -4,7 +4,7 @@
 //! such a place: any admin's app can write there. It gets only the window and the uninstaller, which run without
 //! special rights.
 
-use crate::service;
+use crate::{service, shell};
 use haltward_ipc::{Client, GuardState, Request, Response};
 use std::fs::{self, Permissions};
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -101,6 +101,10 @@ impl Layout {
         write(&fresh_helper.join("Contents/Info.plist"), app_plist(NOTIFIER, "Haltward", "haltward", REASONS), 0o644)?;
         icon(&fresh_helper, include_bytes!("../assets/haltward.icns"))?;
         copy(&here, &fresh_helper.join("Contents/MacOS/haltward"), 0o755)?;
+        folder(&fresh_helper.join("Contents/Resources/shell"))?;
+        for (name, script) in shell::SCRIPTS {
+            write(&fresh_helper.join("Contents/Resources/shell").join(name), script, 0o644)?;
+        }
         for (fresh, place) in [(&fresh, &self.app), (&fresh_helper, &self.helper)] {
             run("/usr/bin/codesign", &["--force", "--sign", "-", "--deep", &fresh.to_string_lossy()])?;
             remove(place)?;
@@ -217,7 +221,11 @@ pub fn stage(root: &Path, remove_again: Option<Keep>) -> Result<u8, String> {
 pub fn install() -> Result<u8, String> {
     if !is_root() {
         println!("Haltward needs your password to install a background guard.");
-        return with_password(&["--install"]);
+        let code = with_password(&["--install"])?;
+        if code == 0 {
+            offer_shell(&Layout::new(Path::new("/")).cli());
+        }
+        return Ok(code);
     }
     let layout = Layout::new(Path::new("/"));
     stop_services(&layout)?;
@@ -255,6 +263,11 @@ pub fn uninstall(choice: Option<Keep>) -> Result<u8, String> {
     };
     // Stops here if the DNS settings cannot be restored, because removing Haltward would cut the connection.
     stop_services(&layout)?;
+    // Only the person at the screen is known here. For anyone else, the line finds no script and does nothing.
+    if let Some(person) = person().filter(|_| layout.cli().exists()) {
+        let as_person = ["-H", "-u", &format!("#{person}"), "--"];
+        let _ = Command::new("/usr/bin/sudo").args(as_person).arg(layout.cli()).args(["shell", "off"]).output();
+    }
     layout.erase(keep).map_err(|e| format!("Some files could not be removed: {e}"))?;
     let _ = fs::remove_file(haltward_ipc::SOCKET);
     println!("Haltward was removed.");
@@ -262,6 +275,22 @@ pub fn uninstall(choice: Option<Keep>) -> Result<u8, String> {
         println!("Quarantined files are still in {}.", layout.base.join("data/quarantine").display());
     }
     Ok(0)
+}
+
+/// Asked as the person, not as root, because it changes their own profile.
+fn offer_shell(cli: &Path) {
+    if !io::stdin().is_terminal() || shell::is_on() {
+        return;
+    }
+    println!("\nHaltward can also check each command when you press Enter, before it runs.");
+    println!("This adds one line to your terminal's settings. \"haltward shell off\" removes it.");
+    print!("Turn it on? [y/N] ");
+    let _ = io::stdout().flush();
+    let mut answer = String::new();
+    let _ = io::stdin().lock().read_line(&mut answer);
+    if matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+        let _ = Command::new(cli).args(["shell", "on"]).status();
+    }
 }
 
 fn ask_about_quarantine(held: usize) -> Keep {

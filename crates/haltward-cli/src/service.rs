@@ -158,3 +158,16 @@ fn ago(time: u64) -> String {
     };
     format!("{count} {unit}{} ago", if count == 1 { "" } else { "s" })
 }
+
+/// Adds a command that never ran to the history. The terminal waits for this, so not for long.
+pub fn tell_entered(command: String) {
+    if command.len() > haltward_ipc::MAX_MESSAGE / 2 {
+        return;
+    }
+    let (sender, receiver) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let _ = Client::connect(&socket()).and_then(|mut client| client.ask(&Request::Typed { command }));
+        drop(sender);
+    });
+    let _ = receiver.recv_timeout(Duration::from_millis(200));
+}

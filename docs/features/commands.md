@@ -1,6 +1,6 @@
 # Command checks
 
-**Purpose:** decide whether a terminal command is harmful. **Status:** judging done; stopping is phase 3. **Related:** [status](../STATUS.md), [processes](processes.md), [shell add-on](shell-addon.md)
+**Purpose:** decide whether a terminal command is harmful. **Status:** done. **Related:** [status](../STATUS.md), [processes](processes.md), [shell add-on](shell-addon.md)
 
 **Code:** `crates/haltward-engine/src/command.rs`, `shell.rs`. **Tests:** `crates/haltward-engine/tests/commands.rs`
 

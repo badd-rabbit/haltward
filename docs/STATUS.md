@@ -17,7 +17,7 @@
 | [DNS guard](features/dns.md) | Done. On one Mac it took over the real settings, blocked the practice website, and uninstalling put them back. A crash was only tested with pretend settings | macOS |
 | [Threat list](THREAT-DATA.md) | Done. The first public list was built on GitHub on 2026-12-27 and opens with the built-in key | macOS |
 | [Quarantine](features/quarantine.md) | Done, without admin rights. Untried as root | macOS |
-| [Shell add-on](features/shell-addon.md) | Planned. Technique proven in zsh, bash and fish | |
+| [Shell add-on](features/shell-addon.md) | Done for zsh, bash and fish, in real terminals with pretend profiles. Untried on the installed copy. PowerShell comes in phase 7 | macOS |
 | [Window and tray](features/interface.md) | Building: the owner opened it with a test guard on 2026-12-28. The password question and the menu bar menu are untried on an installed copy | macOS |
 
 The automatic tests pass on Windows, Linux and macOS on GitHub (first run 2026-12-27). They cover the parts that exist there: scanning, command checks and the preview. Nobody has tried Haltward by hand on Windows or Linux.
@@ -32,6 +32,6 @@ The automatic tests pass on Windows, Linux and macOS on GitHub (first run 2026-1
 | 3 Background service on macOS | Done on one Mac |
 | 4 DNS guard and threat data | Done |
 | 5 Interface | Built, waiting for a try after installing |
-| 6 Shell add-on | Next |
-| 7 Windows and Linux | Planned |
+| 6 Shell add-on | Built, waiting for a try after installing |
+| 7 Windows and Linux | Next |
 | 8 Release | Planned |

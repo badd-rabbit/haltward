@@ -20,7 +20,7 @@ const RECHECK: Duration = Duration::from_secs(30);
 /// Files that were already there are checked in short bursts, so the computer stays quick.
 const BURST: Duration = Duration::from_millis(30);
 /// After each burst, rest this many times as long as it took.
-const REST: u32 = 3;
+const REST: u32 = 9;
 const LONGEST_REST: Duration = Duration::from_secs(30);
 /// Enough for a very full Desktop, in about 50 MB.
 const MOST_REMEMBERED: usize = 500_000;
@@ -284,7 +284,7 @@ mod tests {
         let slow = Duration::from_millis(50);
         // Without rest this would be about 40 files.
         let checked = found(&mut folders, Duration::from_secs(2), slow).len();
-        assert!((3..=16).contains(&checked), "{checked}");
+        assert!((2..=8).contains(&checked), "{checked}");
         fs::write(root.join("new"), "x").unwrap();
         assert!(found(&mut folders, Duration::from_secs(2), slow).contains(&"new".to_string()));
     }

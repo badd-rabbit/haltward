@@ -8,7 +8,7 @@ mod shell;
 mod verdict;
 
 pub use command::{analyze_argv, analyze_command, analyze_pipeline, analyze_program};
-pub use file::{Engine, EngineError, RuleInfo, ScanError, inspect_rules};
+pub use file::{Checker, Engine, EngineError, RuleInfo, ScanError, inspect_rules};
 pub use lists::{DomainList, HashList};
 pub use redact::redact;
 pub use verdict::{Finding, Report, Verdict};

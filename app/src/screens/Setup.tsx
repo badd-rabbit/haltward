@@ -12,14 +12,29 @@ export function Setup({ onDone }: { onDone: () => void }) {
   const { bridge, running, status, refresh } = useGuard();
   const [progress, setProgress] = useState<Progress>({ kind: "idle" });
   const [problem, setProblem] = useState("");
-  const title = useRef<HTMLHeadingElement>(null);
+  /** Undefined until known. */
+  const [terminal, setTerminal] = useState<boolean | null | undefined>();
+  const [allowLater, setAllowLater] = useState(false);
   const files = status?.guards.find((guard) => guard.name === "Files");
-  const step = !running ? "start" : files?.state === "needs_permission" || files?.state === "failed" ? "allow" : "done";
+  const mustAllow = files?.state === "needs_permission" || files?.state === "failed";
+  const next = !running ? "start" : mustAllow && !allowLater ? "allow" : terminal === false ? "terminal" : "done";
 
-  // People who cannot see the change hear the new title.
-  const last = useRef(step);
   useEffect(() => {
-    if (last.current !== step) title.current?.focus();
+    if (!running) return;
+    let left = false;
+    bridge.terminal().then(
+      (on) => !left && setTerminal(on),
+      () => !left && setTerminal(null),
+    );
+    return () => {
+      left = true;
+    };
+  }, [bridge, running]);
+
+  const last = useRef<typeof next>("start");
+  // Stay where we are until it is known whether there is something to offer.
+  const step = next === "done" && terminal === undefined ? last.current : next;
+  useEffect(() => {
     last.current = step;
   }, [step]);
 
@@ -35,16 +50,27 @@ export function Setup({ onDone }: { onDone: () => void }) {
     setProgress({ kind: "idle" });
   };
 
+  const finish = () => (allowLater ? onDone() : setTerminal(null));
+  const checkCommands = async () => {
+    setProblem("");
+    setProgress({ kind: "working", label: "Turning on", part: null });
+    try {
+      await bridge.setTerminal(true);
+      finish();
+    } catch (error) {
+      setProblem(explain(error));
+    }
+    setProgress({ kind: "idle" });
+  };
+
   return (
     <main className="setup">
-      <Gate state={{ start: "open", allow: "ajar", done: "shut" }[step] as "open" | "ajar" | "shut"} />
+      <Gate state={{ start: "open", allow: "ajar", terminal: "shut", done: "shut" }[step] as "open" | "ajar" | "shut"} />
       <AnimatePresence mode="wait" initial={false}>
         <motion.div key={step} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
           {step === "start" && (
             <>
-              <h1 ref={title} tabIndex={-1}>
-                A quiet guard for your computer
-              </h1>
+              <Title quiet>A quiet guard for your computer</Title>
               <p>Haltward runs in the background and steps in when something is dangerous:</p>
               <ul>
                 <li>
@@ -71,26 +97,38 @@ export function Setup({ onDone }: { onDone: () => void }) {
           )}
           {step === "allow" && (
             <>
-              <h1 ref={title} tabIndex={-1}>
-                Click Allow when macOS asks
-              </h1>
+              <Title>Click Allow when macOS asks</Title>
               <p>Haltward is on. macOS now asks whether it may look in Downloads and Desktop, because that is where new files arrive.</p>
               <p>No question on your screen? Switch both folders on for Haltward in System Settings. It can take a minute to notice.</p>
               <div className="actions">
                 <Squircle as="button" radius={18} className="button button-accent" onClick={() => bridge.openPrivacySettings()}>
                   Open System Settings
                 </Squircle>
-                <Squircle as="button" radius={18} className="button" onClick={onDone}>
+                <Squircle as="button" radius={18} className="button" onClick={() => (terminal === false ? setAllowLater(true) : onDone())}>
                   Do this later
+                </Squircle>
+              </div>
+            </>
+          )}
+          {step === "terminal" && (
+            <>
+              <Title>Do you use the terminal?</Title>
+              <p>Haltward can check each command when you press Enter, before it runs. That helps most with commands copied from websites.</p>
+              <p>It adds one line to your terminal's settings. You can turn it off under Guards at any time.</p>
+              {problem && <p role="alert">{problem}</p>}
+              <div className="actions">
+                <ProgressButton progress={progress} onPress={checkCommands}>
+                  Check my commands
+                </ProgressButton>
+                <Squircle as="button" radius={18} className="button" onClick={finish}>
+                  No thanks
                 </Squircle>
               </div>
             </>
           )}
           {step === "done" && (
             <>
-              <h1 ref={title} tabIndex={-1}>
-                Your computer is guarded
-              </h1>
+              <Title>Your computer is guarded</Title>
               <p>You can close this window. If something dangerous turns up, you get one short message that says what happened.</p>
               <div className="actions">
                 <Squircle as="button" radius={18} className="button button-accent" onClick={onDone}>
@@ -102,5 +140,18 @@ export function Setup({ onDone }: { onDone: () => void }) {
         </motion.div>
       </AnimatePresence>
     </main>
+  );
+}
+
+/** The old step fades out before this appears, so it takes the focus itself. People who cannot see the change hear it. */
+function Title({ quiet = false, children }: { quiet?: boolean; children: string }) {
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!quiet) title.current?.focus();
+  }, [quiet]);
+  return (
+    <h1 ref={title} tabIndex={-1}>
+      {children}
+    </h1>
   );
 }

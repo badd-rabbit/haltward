@@ -7,6 +7,7 @@ const ago = (minutes: number) => Math.floor(Date.now() / 1000) - minutes * 60;
 export function demoBridge(scene: string): Bridge {
   let present = scene !== "absent";
   let halt = false;
+  let terminal = false;
   const guards: Guard[] = [
     { name: "Commands", state: "on", detail: "Watching commands as they start." },
     { name: "Files", state: "on", detail: "Checking new files in Downloads, Desktop and shared folders." },
@@ -76,6 +77,12 @@ export function demoBridge(scene: string): Bridge {
     stopScan: async () => void (halt = true),
     choices: async () => choices,
     saveChoices: async (next) => void (choices = next),
+    terminal: async () => terminal,
+    setTerminal: async (on) => {
+      await wait(300);
+      terminal = on;
+      return on ? "New terminal windows check commands before they run." : "New terminal windows no longer check commands before they run.";
+    },
     openPrivacySettings: async () => {},
     openUninstaller: async () => {},
     onHappening: () => () => {},

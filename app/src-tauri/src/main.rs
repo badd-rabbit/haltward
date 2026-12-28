@@ -5,6 +5,7 @@ mod admin;
 mod ask;
 mod choices;
 mod scan;
+mod terminal;
 mod tray;
 
 use std::path::PathBuf;
@@ -82,6 +83,8 @@ fn main() {
             scan::stop_scan,
             choices::choices,
             choices::save_choices,
+            terminal::terminal,
+            terminal::set_terminal,
             open_privacy_settings,
             open_uninstaller,
         ])

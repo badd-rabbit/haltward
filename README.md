@@ -81,6 +81,12 @@ You can also try a made-up website that Haltward always blocks. The command shou
 ping -c 1 blocked.haltward.invalid
 ```
 
+**9. If you use the terminal, turn on the command check.** The installer offers this too. Haltward then looks at each command when you press Enter, before it runs, and stops the dangerous ones. It works in zsh, bash and fish, in every terminal window you open from then on.
+
+```bash
+haltward shell on
+```
+
 The notification shows up under the name "Script Editor" for now. That's normal.
 
 ## Install on Windows
@@ -166,9 +172,10 @@ These need the Mac guard:
 | `haltward history` | See what it found and did |
 | `haltward quarantine` | List locked-away files. Add `restore NUMBER` or `delete NUMBER` |
 | `haltward links allow example.com` | Stop blocking a website |
+| `haltward shell on` | Check commands before they run. `off` stops that |
 | `haltward guard links off` | Pause link checking. `on` brings it back. Also works for `files` and `commands` |
 
-The window does all of this too, apart from checking a command. Anything that lowers your protection asks for your password.
+The window does all of this too, apart from checking a command. Anything that lowers the background guard asks for your password.
 
 ## Updating and removing
 
@@ -188,11 +195,13 @@ To remove it from a Mac, open "Uninstall Haltward" in Applications, or run `halt
 
 **Nothing opens at all.** Run `haltward links off`. If that doesn't help, open System Settings > Network, choose your connection, then Details > DNS, and remove `127.0.0.1` if it's there.
 
+**It won't let me run a command I trust.** Run `haltward shell off`, open a new terminal window, and run it there. The background guard may still stop it.
+
 **It stopped something harmless.** Sorry about that. Please open an issue with the line from `haltward history`. Those reports are the most useful ones.
 
 ## What it can't do
 
-Haltward looks at website names, so it can't spot one bad page on a good site. Browsers and VPNs that do their own private lookups skip the link check. A very fast command can finish before Haltward gets to it. The [threat model](docs/THREAT-MODEL.md) has the full list.
+Haltward looks at website names, so it can't spot one bad page on a good site. Browsers and VPNs that do their own private lookups skip the link check. A very fast command can finish before Haltward gets to it, unless the command check is on and you typed or pasted it yourself. The [threat model](docs/THREAT-MODEL.md) has the full list.
 
 ## Thanks
 

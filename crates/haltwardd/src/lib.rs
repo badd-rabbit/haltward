@@ -9,6 +9,7 @@ mod history;
 mod links;
 mod messages;
 mod quarantine;
+mod seen;
 mod server;
 mod service;
 mod threats;

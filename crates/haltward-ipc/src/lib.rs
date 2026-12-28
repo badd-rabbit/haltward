@@ -30,6 +30,10 @@ pub enum Request {
     AllowSite {
         site: String,
     },
+    /// The shell add-on stopped this command before it ran. The service judges it again itself.
+    Typed {
+        command: String,
+    },
     /// Look for a newer threat list now. Can take minutes.
     UpdateThreats,
     /// Continue as the helper in this account, which hands over files from private folders.

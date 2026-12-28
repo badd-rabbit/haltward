@@ -1,3 +1,4 @@
+use crate::lists::start_of;
 use crate::{Finding, HashList, Report, Verdict};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -24,11 +25,17 @@ pub enum ScanError {
     NotAFile,
     #[error("it is stored in the cloud and has not been downloaded")]
     NotDownloaded,
+    /// The privacy settings of macOS, which differ from ordinary file permissions.
+    #[error("macOS has not allowed this app to read it")]
+    KeptPrivate,
     #[error("checking took too long")]
     TimedOut,
     #[error("{0}")]
     Unreadable(String),
 }
+
+/// Raise this when files are read or judged differently, so files that passed before are checked again.
+const VERSION: u32 = 1;
 
 /// Marks rules that came with the threat pack.
 const PACK: &str = "pack/";
@@ -37,6 +44,13 @@ pub struct Engine {
     rules: Rules,
     hashes: HashList,
     muted: HashSet<String>,
+    rules_id: [u8; 32],
+}
+
+/// Checks one file after another. Getting ready takes longer than checking a small file, so keep it.
+pub struct Checker<'a> {
+    engine: &'a Engine,
+    scanner: Scanner<'a>,
 }
 
 /// What the pack builder needs to know about a rule.
@@ -74,6 +88,21 @@ fn compile(pack: &[(&str, &str)]) -> Result<Rules, EngineError> {
     Ok(compiler.build())
 }
 
+/// Stands for everything that decides whether a file passes, except the fingerprints.
+fn rules_id(pack: &[(&str, &str)], muted: &HashSet<String>) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    let mut add = |text: &str| {
+        hash.update((text.len() as u64).to_le_bytes());
+        hash.update(text);
+    };
+    add(&format!("{VERSION} {}", env!("CARGO_PKG_VERSION")));
+    pack.iter().for_each(|(name, text)| [name, text].into_iter().for_each(|text| add(text)));
+    let mut muted: Vec<&String> = muted.iter().collect();
+    muted.sort();
+    muted.into_iter().for_each(|name| add(name));
+    hash.finalize().into()
+}
+
 impl Engine {
     pub fn builtin() -> Result<Self, EngineError> {
         Self::new(BUILTIN_RULES, HashList::default())
@@ -81,28 +110,34 @@ impl Engine {
 
     /// `rules` is YARA source. Never load precompiled rules from outside: YARA-X does not consider that safe.
     pub fn new(rules: &str, hashes: HashList) -> Result<Self, EngineError> {
-        let rules = yara_x::compile(rules).map_err(|e| EngineError(e.to_string()))?;
-        Ok(Self { rules, hashes, muted: HashSet::new() })
+        let compiled = yara_x::compile(rules).map_err(|e| EngineError(e.to_string()))?;
+        Ok(Self { rules: compiled, hashes, muted: HashSet::new(), rules_id: rules_id(&[("", rules)], &HashSet::new()) })
     }
 
     /// The built-in rules plus those of a threat pack, given as name and source. Pack rules only ever lead to
     /// `Unsure`: they are written for experts, and a wrong one must not take anyone's file away.
     pub fn with_pack(pack: &[(&str, &str)], muted: HashSet<String>, hashes: HashList) -> Result<Self, EngineError> {
-        Ok(Self { rules: compile(pack)?, hashes, muted })
+        let mut all = vec![("", BUILTIN_RULES)];
+        all.extend(pack);
+        Ok(Self { rules: compile(pack)?, hashes, rules_id: rules_id(&all, &muted), muted })
     }
 
     pub fn scan_file(&self, path: &Path) -> Result<Report, ScanError> {
         self.scan_with(&mut self.scanner(), path)
     }
 
-    /// Checks a file that someone else opened, for example because only they may.
-    #[cfg(unix)]
-    pub fn scan_open(&self, file: &File) -> Result<Report, ScanError> {
-        use std::os::fd::AsRawFd;
-        let mut again = file.try_clone().map_err(unreadable)?;
-        again.rewind().map_err(unreadable)?;
-        let path = format!("/dev/fd/{}", again.as_raw_fd());
-        self.scan_opened(&mut self.scanner(), again, Path::new(&path))
+    pub fn checker(&self) -> Checker<'_> {
+        Checker { engine: self, scanner: self.scanner() }
+    }
+
+    /// Changes whenever a file that passed might no longer pass, apart from new fingerprints.
+    pub fn rules_id(&self) -> &[u8; 32] {
+        &self.rules_id
+    }
+
+    /// Whether a file that passed may now be known malware. `start` comes from `Report::fingerprint_start`.
+    pub fn may_know(&self, start: u64) -> bool {
+        self.hashes.may_contain(start)
     }
 
     /// How many files `scan_tree` would visit.
@@ -122,7 +157,9 @@ impl Engine {
                 Ok(_) => {}
                 Err(error) => {
                     let path = error.path().unwrap_or(root).to_path_buf();
-                    on_file(&path, Err(ScanError::Unreadable(error.to_string())));
+                    let text = error.to_string();
+                    let error = error.into_io_error().map_or(ScanError::Unreadable(text), unreadable);
+                    on_file(&path, Err(error));
                 }
             }
         }
@@ -179,6 +216,7 @@ impl Engine {
             (hasher.finalize().into(), self.collect(scanner.scan_file(path))?)
         };
 
+        report.fingerprint_start = Some(start_of(&hash));
         report.fingerprint = Some(hash.iter().map(|b| format!("{b:02x}")).collect());
         if self.hashes.contains(&hash) {
             report.add(Finding {
@@ -229,8 +267,25 @@ impl Engine {
     }
 }
 
+impl Checker<'_> {
+    /// Checks a file that is already open, for example by someone else because only they may.
+    #[cfg(unix)]
+    pub fn scan_open(&mut self, file: &File) -> Result<Report, ScanError> {
+        use std::os::fd::AsRawFd;
+        let mut again = file.try_clone().map_err(unreadable)?;
+        again.rewind().map_err(unreadable)?;
+        let path = format!("/dev/fd/{}", again.as_raw_fd());
+        self.engine.scan_opened(&mut self.scanner, again, Path::new(&path))
+    }
+}
+
 #[allow(clippy::needless_pass_by_value)]
 fn unreadable(error: std::io::Error) -> ScanError {
+    /// `EPERM`. Ordinary permissions give `EACCES` instead.
+    const NOT_PERMITTED: i32 = 1;
+    if cfg!(target_os = "macos") && error.raw_os_error() == Some(NOT_PERMITTED) {
+        return ScanError::KeptPrivate;
+    }
     ScanError::Unreadable(error.to_string())
 }
 
