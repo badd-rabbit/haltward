@@ -2,8 +2,9 @@
 
 use crate::quarantine::open_path;
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const DATA: &str = "/var/lib/haltward";
 pub const REFUSED: &str = "Haltward cannot watch everything, because there are too many folders or it may not look in:";
@@ -58,6 +59,22 @@ fn chosen(text: &str, name: &str, home: &Path) -> Option<PathBuf> {
     let plain = !path.components().any(|part| matches!(part, std::path::Component::ParentDir));
     let own = [home, Path::new("/mnt"), Path::new("/media"), Path::new("/run/media")];
     (plain && own.iter().any(|place| path.starts_with(place) && path != **place)).then_some(path)
+}
+
+pub fn tar() -> PathBuf {
+    "/usr/bin/tar".into()
+}
+
+/// Starts the installer of a new version. systemd ends everything a service started when it stops it, so the
+/// installer runs as a service of its own.
+pub fn launch(installer: &Path) -> io::Result<()> {
+    let mut command = Command::new("/usr/bin/systemd-run");
+    command.args(["--quiet", "--collect", "--unit=haltward-update", "--"]).arg(installer);
+    let output = command.args(["--install", "--update", "new"]).output()?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(io::Error::other(String::from_utf8_lossy(&output.stderr).trim().to_string()))
 }
 
 /// The person using the screen, or 0 if nobody is signed in.

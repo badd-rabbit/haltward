@@ -1,6 +1,6 @@
 # Status
 
-**Purpose:** the truth about what works. **Updated:** 2026-12-29. **Related:** [requirements](REQUIREMENTS.md), [plan](superpowers/plans/2026-12-27-phases-0-to-2.md)
+**Purpose:** the truth about what works. **Updated:** 2026-12-30. **Related:** [requirements](REQUIREMENTS.md), [plan](superpowers/plans/2026-12-27-phases-0-to-2.md)
 
 **Planned**: not started. **Building**: partly works. **Done**: finished and tested on the systems listed.
 
@@ -19,9 +19,13 @@
 | [Threat list](THREAT-DATA.md) | Done. The first public list was built on GitHub on 2026-12-27 and opens with the built-in key | macOS |
 | [Quarantine](features/quarantine.md) | Done, without admin rights. On Linux it also locked away a test file as root. Restoring as root is untried. On Windows holding, restoring and deleting were tested as administrator with a harmless file | macOS, Linux, Windows |
 | [Shell add-on](features/shell-addon.md) | Done for zsh, bash and fish, in real terminals with pretend profiles. Untried on the installed copy. Windows PowerShell 5.1 was tried by typing on one laptop, without changing a profile. PowerShell 7 is untried | macOS, Linux by automatic tests, Windows |
+| [What was found on this computer](features/service.md) | Built. Automatic tests only, and seen in the window with pretend data | macOS, Linux, Windows by automatic tests |
+| [Updates](features/service.md) | Built. Finding, checking, unpacking and giving up are tested. Nobody has seen a real update yet. `scripts/release/try.sh` does one on GitHub before each release | macOS, Linux, Windows by automatic tests |
+| [Downloads](RELEASING.md) | Built. Archives for the download scripts and updates, no installers to double-click. The Mac one was made on one Mac, for Apple silicon only, and laid out in a test folder with their signatures intact. The Windows and Linux files are untried | macOS |
+| [Download page and scripts](RELEASING.md) | Built, not published. Both scripts ran a signed copy, and refused a changed one and a forged list | macOS, Windows |
 | [Window and tray](features/interface.md) | Building: the owner opened it with a test guard on 2026-12-28. The password question and the menu bar menu are untried on an installed copy. On Linux it opened on an invisible screen and showed the test guard. On Windows the owner opened the installed window on 2026-12-30 and found the icon, which Windows 11 hides until it is turned on in the taskbar settings. The icon's menu is untried there | macOS, Windows |
 
-The automatic tests pass on Windows, Linux and macOS on GitHub (first run 2026-12-27). The Windows guard is newer than the last upload, so only the laptop has run its tests. On a computer where Haltward is installed, a few tests with pretend attacks fail, because the installed guard stops them first.
+On 2026-12-30 all tests passed on the Mac, the Ubuntu computer and the Windows laptop, except those with pretend attacks, which fail where Haltward is installed because the real guard gets there first. On GitHub the upload of 2026-12-29 failed one test on Linux and one on Windows. Both are fixed, and GitHub has not run the fixes yet. Its Mac tests did not start, because no Mac was free.
 
 ## Phases
 
@@ -35,4 +39,4 @@ The automatic tests pass on Windows, Linux and macOS on GitHub (first run 2026-1
 | 5 Interface | Built, waiting for a try after installing |
 | 6 Shell add-on | Built, waiting for a try after installing |
 | 7 Windows and Linux | Linux installed on one computer, including a real crash and removal. The fix for slow stopping is still to be tried there. Windows is installed on one laptop. A restart, a real crash and removal by the owner are still to be tried there. [Plan](superpowers/plans/2026-12-28-phase-7.md) |
-| 8 Release | Planned |
+| 8 Release | Built, not published. [Plan](superpowers/plans/2026-12-30-phase-8.md) |

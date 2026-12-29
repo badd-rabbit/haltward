@@ -22,4 +22,5 @@
 - **Determined obfuscation.** Variables built character by character, or unusual languages, can hide a command.
 - **Malware already running in your account, on macOS.** It can stop or imitate the helper that checks Downloads and Desktop, so files there may go unchecked. Commands, links and shared folders are still guarded by the service.
 - **Changes on Windows while files are not guarded.** Malware can set the times of a file back. If it changes a file that had passed, while the guard is off, the change can go unnoticed. Changes made while the guard runs are always checked.
+- **A stolen release key.** Installed copies trust whoever holds the key that signs new versions. It is kept on the owner's Mac and in GitHub's secrets, so someone who takes over either could send out a harmful version. Turning updates off avoids that, but also stops fixes.
 - **Malware that already has admin rights.** It can disable Haltward.

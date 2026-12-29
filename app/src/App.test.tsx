@@ -12,6 +12,7 @@ function fake(change: Partial<Bridge> = {}) {
     version: "0.1.0",
     since: 0,
     guards: ["Commands", "Files", "Links"].map((name) => ({ name, state: "on" as const, detail: `${name} detail.` })),
+    found: { commands: 0, websites: 12, files: 0, to_check: 1 },
   };
   const nasty = `/Users/sam/Downloads/<img src=x onerror="window.owned=1">\u202Efdp.${"long".repeat(80)}.app`;
   const bridge = {
@@ -23,6 +24,7 @@ function fake(change: Partial<Bridge> = {}) {
     quarantine: vi.fn(async () => [{ id: "7", time: 1, original: nasty, summary: "It is malware." }]),
     remove: vi.fn(async () => "Deleted."),
     updateThreats: vi.fn(async () => "You already have the newest threat list."),
+    update: vi.fn(async () => "You already have the newest version."),
     admin: vi.fn(async () => "Done."),
     scan: vi.fn(async () => null),
     stopScan: vi.fn(async () => {}),
@@ -63,6 +65,37 @@ describe("the window", () => {
       if (page !== "Home") expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe(page);
     }
     expect(await screen.findByText("Your computer is guarded")).toBeTruthy();
+  });
+
+  it("lists what was found on this computer, zeros included", async () => {
+    await show(fake().bridge);
+    const list = await screen.findByRole("region", { name: "Found on this computer so far" });
+    const lines = [...list.querySelectorAll("dl > div")].map((line) => [line.children[0]?.textContent, line.children[1]?.textContent]);
+    expect(lines).toEqual([
+      ["Dangerous commands stopped", "0"],
+      ["Dangerous websites blocked", "12"],
+      ["Dangerous files locked away", "0"],
+      ["Things for you to check", "1"],
+    ]);
+  });
+
+  it("updates itself at the press of a button", async () => {
+    const { bridge } = fake();
+    await show(bridge, "Settings");
+    fireEvent.click(await screen.findByRole("button", { name: "Look for an update" }));
+    expect(await screen.findByText("You already have the newest version.")).toBeTruthy();
+    expect(bridge.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("is still guarded when it does not update itself", async () => {
+    const { bridge, status } = fake();
+    status.guards.push({ name: "Updates", state: "off", detail: "This is version 0.1.0." });
+    bridge.status.mockResolvedValue(status);
+    await show(bridge);
+    expect(await screen.findByText("Your computer is guarded")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Guards/ }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Updates" }));
+    await waitFor(() => expect(bridge.admin).toHaveBeenCalledWith({ do: "switch", guard: "updates", on: true }));
   });
 
   it("notices that the guard stopped, and that it is back", async () => {

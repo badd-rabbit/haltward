@@ -1,6 +1,7 @@
 //! What happened, one JSON object per line. Secrets are removed before anything gets here.
 
-use haltward_ipc::Event;
+use haltward_ipc::{Event, Found};
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -10,14 +11,31 @@ const LIMIT: u64 = 5 * 1024 * 1024;
 pub struct History {
     path: PathBuf,
     limit: u64,
+    /// Counted once at the start and then with each event, because people ask every few seconds.
+    found: HashMap<u32, Found>,
 }
 
 impl History {
     pub fn open(folder: &Path) -> Self {
-        Self { path: folder.join("history.jsonl"), limit: LIMIT }
+        let mut history = Self { path: folder.join("history.jsonl"), limit: LIMIT, found: HashMap::new() };
+        for event in history.recent(usize::MAX, 0) {
+            history.found.entry(event.user).or_default().add(&event);
+        }
+        history
     }
 
-    pub fn add(&self, event: &Event) -> io::Result<()> {
+    /// Root sees all.
+    pub fn found(&self, user: u32) -> Found {
+        let seen = self.found.iter().filter(|(owner, _)| user == 0 || **owner == user).map(|(_, found)| found);
+        seen.fold(Found::default(), |all, one| Found {
+            commands: all.commands + one.commands,
+            websites: all.websites + one.websites,
+            files: all.files + one.files,
+            to_check: all.to_check + one.to_check,
+        })
+    }
+
+    pub fn add(&mut self, event: &Event) -> io::Result<()> {
         if fs::metadata(&self.path).is_ok_and(|m| m.len() >= self.limit) {
             fs::rename(&self.path, self.older())?;
         }
@@ -32,7 +50,9 @@ impl History {
             // Power was lost halfway through the last line. Do not join this one to it.
             line.insert(0, b'\n');
         }
-        file.write_all(&line)
+        file.write_all(&line)?;
+        self.found.entry(event.user).or_default().add(event);
+        Ok(())
     }
 
     /// Newest first, limited to what this user may see. Root sees all.
@@ -77,13 +97,36 @@ mod tests {
     #[test]
     fn people_see_their_own_events_newest_first() {
         let dir = tempfile::tempdir().unwrap();
-        let history = History::open(dir.path());
+        let mut history = History::open(dir.path());
         assert!(history.recent(5, 0).is_empty());
         for (title, user) in [("a", 1), ("b", 2), ("c", 1)] {
             history.add(&event(title, user)).unwrap();
         }
         assert_eq!(titles(&history.recent(5, 1)), ["c", "a"]);
         assert_eq!(titles(&history.recent(2, 0)), ["c", "b"]);
+    }
+
+    #[test]
+    fn what_was_found_is_counted_for_each_person_and_outlives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut history = History::open(dir.path());
+        assert_eq!(history.found(1), Found::default());
+        let website = vec![haltward_ipc::BAD_WEBSITE.to_string()];
+        for (outcome, rules, user) in [
+            (Outcome::Stopped, vec![], 1),
+            (Outcome::Stopped, website.clone(), 1),
+            (Outcome::Stopped, website, 2),
+            (Outcome::Quarantined, vec![], 1),
+            (Outcome::Noticed, vec![], 1),
+            (Outcome::Failed, vec![], 1),
+        ] {
+            history.add(&Event { outcome, rules, ..event("a", user) }).unwrap();
+        }
+        for history in [&history, &History::open(dir.path())] {
+            assert_eq!(history.found(1), Found { commands: 1, websites: 1, files: 1, to_check: 2 });
+            assert_eq!(history.found(2), Found { websites: 1, ..Found::default() });
+            assert_eq!(history.found(0).websites, 2);
+        }
     }
 
     #[test]

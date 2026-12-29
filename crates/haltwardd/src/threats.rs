@@ -5,7 +5,7 @@ use haltward_engine::{DomainList, Engine, HashList};
 use haltward_ipc::{Guard, GuardState};
 use haltward_pack::{MOST_PACKED, Pack};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -73,6 +73,18 @@ fn curl() -> PathBuf {
     crate::system::tool("curl.exe")
 }
 
+/// Only fetches. The signature, not the connection, decides whether the file is trusted.
+pub fn fetch(link: &str, to: &Path, most: u64) -> Result<(), String> {
+    let output = Command::new(curl())
+        .args(["-q", "--proto", if link.starts_with("http://127.0.0.1:") { "=http" } else { "=https" }, "-fsSL"])
+        .args(["--user-agent", "haltward", "--max-time", "900", "--max-filesize", &most.to_string(), "-o"])
+        .arg(to)
+        .arg(link)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if output.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&output.stderr).trim().into()) }
+}
+
 /// Everything the built-in checks and a threat list recognise in files.
 pub fn engine_with(pack: &Pack) -> Result<Engine, String> {
     let rules: Vec<(&str, &str)> = pack.rules.iter().map(|r| (r.name.as_str(), r.text.as_str())).collect();
@@ -81,7 +93,7 @@ pub fn engine_with(pack: &Pack) -> Result<Engine, String> {
 }
 
 impl Threats {
-    pub fn new(source: Source, data: &std::path::Path) -> Result<Self, String> {
+    pub fn new(source: Source, data: &Path) -> Result<Self, String> {
         Ok(Self {
             source,
             downloaded: data.join("threats.pack"),
@@ -185,17 +197,7 @@ impl Threats {
 
     fn download(&self, link: &str) -> Result<(), String> {
         let part = self.downloaded.with_extension("part");
-        // Only fetches. The signature, not the connection, decides whether the file is trusted.
-        let output = Command::new(curl())
-            .args(["-q", "--proto", if link.starts_with("http://127.0.0.1:") { "=http" } else { "=https" }, "-fsSL"])
-            .args(["--user-agent", "haltward", "--max-time", "300", "--max-filesize", &MOST_PACKED.to_string(), "-o"])
-            .arg(&part)
-            .arg(link)
-            .output()
-            .map_err(|e| e.to_string())?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).trim().into());
-        }
+        fetch(link, &part, MOST_PACKED)?;
         let bytes = fs::read(&part).map_err(|e| e.to_string())?;
         let pack = haltward_pack::open(&bytes, &self.source.key).map_err(|e| e.to_string())?;
         let current = lock(&self.loaded).map_or(0, |l| l.number);
@@ -230,7 +232,7 @@ impl Threats {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::io::{Read, Write};
 
@@ -238,7 +240,7 @@ mod tests {
         Pack { number, sites: site.into(), fingerprints: "ab".repeat(32), ..Pack::default() }
     }
     /// Serves each answer once, in order.
-    fn website(answers: Vec<Vec<u8>>) -> String {
+    pub fn website(answers: Vec<Vec<u8>>) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let link = format!("http://{}/threats.pack", listener.local_addr().unwrap());
         std::thread::spawn(move || {

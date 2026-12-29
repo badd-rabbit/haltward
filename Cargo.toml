@@ -19,6 +19,9 @@ haltward-platform = { path = "crates/haltward-platform" }
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+[profile.release]
+strip = true
+
 [profile.dev.package."*"]
 opt-level = 1
 debug = false

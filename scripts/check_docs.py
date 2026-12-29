@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fails when a docs link is broken, a feature is missing from STATUS.md,
-or a page cannot be reached from AGENTS.md."""
+a page cannot be reached from AGENTS.md, or the version numbers differ."""
 import re
 import sys
 from pathlib import Path
@@ -8,6 +8,12 @@ from urllib.parse import unquote
 
 ROOT = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent).resolve()
 SKIP = {"target", "node_modules", ".git"}
+VERSIONS = {
+    "Cargo.toml": r'^version = "(.*)"$',
+    "app/src-tauri/Cargo.toml": r'^version = "(.*)"$',
+    "app/src-tauri/tauri.conf.json": r'"version": "(.*)"',
+    "app/package.json": r'"version": "(.*)"',
+}
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 
 
@@ -39,6 +45,13 @@ def main():
     for page in pages:
         if "docs" in page.relative_to(ROOT).parts and page.resolve() not in reached:
             problems.append(f"{page.relative_to(ROOT)}: cannot be reached from AGENTS.md")
+    versions = {}
+    for file, pattern in VERSIONS.items():
+        if (ROOT / file).exists():
+            found = re.search(pattern, (ROOT / file).read_text(encoding="utf-8"), re.M)
+            versions[file] = found and found[1]
+    if len(set(versions.values())) > 1:
+        problems.append(f"different versions: {versions}")
     print("\n".join(problems) or f"Docs are consistent ({len(pages)} pages).")
     return bool(problems)
 

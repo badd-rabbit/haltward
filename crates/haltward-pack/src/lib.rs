@@ -1,7 +1,11 @@
-//! The threat pack: one signed file with everything Haltward recognises.
+//! The threat pack: one signed file with everything Haltward recognises. New versions of Haltward itself come with
+//! a signed file too, see `release.rs`.
 //!
-//! Layout: 8 bytes of name and version, a 64-byte Ed25519 signature, then compressed JSON.
+//! Layout: 8 bytes of name and version, a 64-byte Ed25519 signature, then the content, for a pack compressed JSON.
 //! The signature is checked before anything else is read.
+
+mod release;
+pub use release::{Archive, Release, open_release, seal_release};
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
@@ -53,15 +57,12 @@ pub enum PackError {
 
 /// Reads a pack if it was signed with the matching key.
 pub fn open(bytes: &[u8], public_key: &[u8; 32]) -> Result<Pack, PackError> {
-    if bytes.len() < START || bytes[..8] != *NAME || bytes.len() as u64 > MOST_PACKED {
+    if bytes.len() as u64 > MOST_PACKED {
         return Err(PackError::NotAPack);
     }
-    let key = VerifyingKey::from_bytes(public_key).map_err(|_| PackError::BadSignature)?;
-    let signature = Signature::from_slice(&bytes[8..START]).map_err(|_| PackError::BadSignature)?;
-    key.verify_strict(&signed_part(&bytes[START..]), &signature).map_err(|_| PackError::BadSignature)?;
-
+    let packed = signed(NAME, bytes, public_key)?;
     let mut json = vec![];
-    GzDecoder::new(&bytes[START..]).take(MOST_UNPACKED + 1).read_to_end(&mut json).map_err(|_| PackError::Damaged)?;
+    GzDecoder::new(packed).take(MOST_UNPACKED + 1).read_to_end(&mut json).map_err(|_| PackError::Damaged)?;
     if json.len() as u64 > MOST_UNPACKED {
         return Err(PackError::Damaged);
     }
@@ -71,9 +72,24 @@ pub fn open(bytes: &[u8], public_key: &[u8; 32]) -> Result<Pack, PackError> {
 pub fn seal(pack: &Pack, secret_key: &[u8; 32]) -> std::io::Result<Vec<u8>> {
     let mut packed = GzEncoder::new(vec![], Compression::best());
     packed.write_all(&serde_json::to_vec(pack)?)?;
-    let packed = packed.finish()?;
-    let signature = SigningKey::from_bytes(secret_key).sign(&signed_part(&packed));
-    Ok([NAME, signature.to_bytes().as_slice(), &packed].concat())
+    Ok(sign(NAME, &packed.finish()?, secret_key))
+}
+
+/// The content, if the signature fits.
+fn signed<'a>(name: &[u8; 8], bytes: &'a [u8], public_key: &[u8; 32]) -> Result<&'a [u8], PackError> {
+    if bytes.len() < START || bytes[..8] != *name {
+        return Err(PackError::NotAPack);
+    }
+    let key = VerifyingKey::from_bytes(public_key).map_err(|_| PackError::BadSignature)?;
+    let signature = Signature::from_slice(&bytes[8..START]).map_err(|_| PackError::BadSignature)?;
+    let content = &bytes[START..];
+    key.verify_strict(&signed_part(name, content), &signature).map_err(|_| PackError::BadSignature)?;
+    Ok(content)
+}
+
+fn sign(name: &[u8; 8], content: &[u8], secret_key: &[u8; 32]) -> Vec<u8> {
+    let signature = SigningKey::from_bytes(secret_key).sign(&signed_part(name, content));
+    [name, signature.to_bytes().as_slice(), content].concat()
 }
 
 pub fn public_key(secret_key: &[u8; 32]) -> [u8; 32] {
@@ -81,8 +97,8 @@ pub fn public_key(secret_key: &[u8; 32]) -> [u8; 32] {
 }
 
 /// The name is signed too, so a signature made for another purpose never fits.
-fn signed_part(packed: &[u8]) -> Vec<u8> {
-    [NAME, packed].concat()
+fn signed_part(name: &[u8; 8], content: &[u8]) -> Vec<u8> {
+    [name, content].concat()
 }
 
 pub fn parse_key(hex: &str) -> Option<[u8; 32]> {

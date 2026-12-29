@@ -1,0 +1,84 @@
+name: Release
+# A tag such as v0.1.0 publishes. Started by hand, it builds and tries everything, and publishes nothing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: release
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, script: macos }
+          - { os: windows-latest, script: windows }
+          # Older than most computers in use, because programs built here do not start on older systems.
+          - { os: ubuntu-22.04, script: linux }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Compare the versions
+        run: |
+          python3 scripts/check_docs.py
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml || { echo "The tag and Cargo.toml differ." >&2; exit 1; }
+          fi
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Build
+        env:
+          HALTWARD_MAC_P12: ${{ runner.os == 'macOS' && secrets.HALTWARD_MAC_P12 || '' }}
+          HALTWARD_MAC_PASSWORD: ${{ runner.os == 'macOS' && secrets.HALTWARD_MAC_PASSWORD || '' }}
+          HALTWARD_MUST_SIGN: ${{ github.ref_type == 'tag' }}
+        run: scripts/release/${{ matrix.script }}.sh dist
+      - name: Install, update, break and remove it for real
+        run: scripts/release/try.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.script }}
+          path: dist/*
+          if-no-files-found: error
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cargo build --release --locked -p haltward-pack
+      - name: Sign
+        env:
+          HALTWARD_RELEASE_KEY: ${{ secrets.HALTWARD_RELEASE_KEY }}
+          HALTWARD_MAC_P12: ${{ secrets.HALTWARD_MAC_P12 }}
+          HALTWARD_MAC_PASSWORD: ${{ secrets.HALTWARD_MAC_PASSWORD }}
+        run: scripts/release/sign.sh dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Hidden until every file is there, so nobody finds half a release.
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Haltward ${GITHUB_REF_NAME#v}" --generate-notes dist/*
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main

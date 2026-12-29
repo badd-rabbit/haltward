@@ -249,6 +249,28 @@ fn installing_lays_out_valid_files_and_uninstalling_removes_them() {
     works("/bin/sh", &["-n"], &uninstaller.join("Contents/MacOS/uninstall"));
     assert!(Command::new(&link).arg("--version").output().unwrap().status.success());
 
+    // Apps signed before release are laid out as they are: a new signature would make macOS ask everyone again.
+    let (download, other) = (dir.path().join("download"), dir.path().join("other"));
+    std::fs::create_dir_all(download.join("Parts")).unwrap();
+    works("/bin/cp", &["-R", &app.to_string_lossy(), &helper.to_string_lossy()], &download.join("Parts"));
+    works("/bin/cp", &["-R", &window.to_string_lossy()], &download);
+    let apps = ["Parts/Haltward Guard.app", "Parts/Haltward.app", "Haltward.app"].map(|name| download.join(name));
+    for app in &apps {
+        works("/usr/bin/codesign", &["--force", "--deep", "--sign", "-", "--identifier", "org.haltward.signed"], app);
+    }
+    let start = download.join("haltward");
+    std::os::unix::fs::symlink("Parts/Haltward.app/Contents/MacOS/haltward", &start).unwrap();
+    let output = Command::new(&start).args(["--install", "--stage"]).arg(&other).output().unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    let laid_out = other.join("Library/Application Support/Haltward");
+    for app in
+        [laid_out.join("Haltward Guard.app"), laid_out.join("Haltward.app"), other.join("Applications/Haltward.app")]
+    {
+        works("/usr/bin/codesign", &["--verify", "--strict"], &app);
+        let shown = Command::new("/usr/bin/codesign").arg("-dv").arg(&app).output().unwrap();
+        assert!(String::from_utf8_lossy(&shown.stderr).contains("Identifier=org.haltward.signed"), "{}", app.display());
+    }
+
     let held = base.join("data/quarantine/1/payload");
     std::fs::create_dir_all(held.parent().unwrap()).unwrap();
     std::fs::write(&held, "x").unwrap();

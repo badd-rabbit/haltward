@@ -7,7 +7,7 @@ import { Icon } from "../ui/icons";
 import { Menu } from "../ui/Menu";
 import { type Progress, ProgressButton } from "../ui/ProgressButton";
 import { Squircle } from "../ui/Squircle";
-import { fileName, clean, mood, scanWords, stateWord, systemOf } from "../words";
+import { fileName, clean, foundLines, mood, scanWords, stateWord, systemOf } from "../words";
 
 /** Kept outside the screen, so a scan goes on while people look elsewhere. */
 export function useScan() {
@@ -108,6 +108,19 @@ export function Home({ scan, onGuards, onRepair }: Props) {
         </div>
         {scan.result && <Results result={scan.result} />}
         {status && (
+          <section className="found" aria-labelledby="found">
+            <h2 id="found">Found on this computer so far</h2>
+            <dl>
+              {foundLines(status.found).map(([what, count]) => (
+                <div key={what}>
+                  <dt>{what}</dt>
+                  <dd>{count.toLocaleString("en")}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        )}
+        {status && (
           <section aria-label="Guards">
             {status.guards.map((guard) => (
               <div key={guard.name} className="guard-line">
@@ -174,7 +187,17 @@ function HomeSkeleton() {
           </div>
         </div>
       </div>
-      {[0, 1, 2, 3].map((line) => (
+      <div className="found">
+        <div className="bones" style={{ height: 27, marginBottom: 6 }}>
+          <Bone width={240} height={16} />
+        </div>
+        {[0, 1, 2, 3].map((line) => (
+          <div key={line} className="bones" style={{ height: 36 }}>
+            <Bone width="48%" />
+          </div>
+        ))}
+      </div>
+      {[0, 1, 2, 3, 4].map((line) => (
         <div key={line} className="guard-line" style={{ height: 40.5, alignContent: "center", alignItems: "center" }}>
           <Bone width={80} />
           <Bone width="70%" />

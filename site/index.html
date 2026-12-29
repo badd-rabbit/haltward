@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Haltward: a quiet guard for your computer</title>
+<meta name="description" content="Free and open source. Stops dangerous commands, files and websites on Mac, Windows and Linux.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="icon.png">
+<link rel="preload" href="text.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="page.css">
+<script src="page.js" defer></script>
+</head>
+<body>
+<main>
+  <header class="hero">
+    <svg class="gate" viewBox="-14 -34 188 176" aria-hidden="true">
+      <rect class="post" x="24" width="30" height="128" rx="12"/>
+      <rect class="post" x="118" width="30" height="128" rx="12"/>
+      <g class="bar">
+        <rect class="gap" x="-6" y="43" width="172" height="42" rx="18"/>
+        <rect class="beam" y="49" width="160" height="30" rx="13"/>
+      </g>
+    </svg>
+    <div>
+      <h1>A quiet guard for your computer</h1>
+      <p class="lead">Haltward runs in the background and stops dangerous commands, files and websites. When it steps in, it tells you what happened in a sentence or two.</p>
+      <p class="actions">
+        <a class="button main sq" id="get" href="#install">Install Haltward</a>
+      </p>
+      <p class="small">Free and open source. No account, and nothing about you leaves your computer.</p>
+    </div>
+  </header>
+
+  <section aria-labelledby="install">
+    <h2 id="install">Install it from the terminal</h2>
+    <p>The commands download Haltward and check its signature before anything runs.</p>
+    <div id="systems">
+      <article data-system="mac">
+        <h3>Mac</h3>
+        <p class="small">macOS 14 or newer, Apple silicon or Intel.</p>
+        <ol>
+          <li>Open Terminal and paste this. This shows what Haltward would do, without changing anything:
+            <div class="command sq"><pre tabindex="0"><code id="mac-try">curl -fsSLO https://badd-rabbit.github.io/haltward/haltward.sh
+sh haltward.sh --try</code></pre><span class="copy"><button type="button" class="copy-button sq" command="--copy" commandfor="mac-try" aria-label="Copy the commands to try Haltward on Mac">Copy</button><span class="tip" role="status"></span></span></div>
+          </li>
+          <li>Install it:
+            <div class="command sq"><pre tabindex="0"><code id="mac-install">sh haltward.sh --install</code></pre><span class="copy"><button type="button" class="copy-button sq" command="--copy" commandfor="mac-install" aria-label="Copy the command to install Haltward on Mac">Copy</button><span class="tip" role="status"></span></span></div>
+          </li>
+          <li>Type your Mac password. Then click <b>Allow</b> when macOS asks about Downloads and Desktop, because that is where new files arrive.</li>
+        </ol>
+      </article>
+      <article data-system="windows">
+        <h3>Windows</h3>
+        <p class="small">Tested on Windows 11, with an Intel or AMD processor.</p>
+        <ol>
+          <li>Open PowerShell and paste this. This shows what Haltward would do, without changing anything:
+            <div class="command sq"><pre tabindex="0"><code id="windows-try">irm https://badd-rabbit.github.io/haltward/haltward.ps1 -OutFile haltward.ps1
+powershell -ExecutionPolicy Bypass -File haltward.ps1 --try</code></pre><span class="copy"><button type="button" class="copy-button sq" command="--copy" commandfor="windows-try" aria-label="Copy the commands to try Haltward on Windows">Copy</button><span class="tip" role="status"></span></span></div>
+          </li>
+          <li>Install it:
+            <div class="command sq"><pre tabindex="0"><code id="windows-install">powershell -ExecutionPolicy Bypass -File haltward.ps1 --install</code></pre><span class="copy"><button type="button" class="copy-button sq" command="--copy" commandfor="windows-install" aria-label="Copy the command to install Haltward on Windows">Copy</button><span class="tip" role="status"></span></span></div>
+          </li>
+          <li>Click Yes when Windows asks for permission.</li>
+        </ol>
+      </article>
+      <article data-system="linux">
+        <h3>Linux</h3>
+        <p class="small">Ubuntu 22.04 or Debian 12 and newer, with an Intel or AMD processor.</p>
+        <ol>
+          <li>Open a terminal and paste this. This shows what Haltward would do, without changing anything:
+            <div class="command sq"><pre tabindex="0"><code id="linux-try">curl -fsSLO https://badd-rabbit.github.io/haltward/haltward.sh
+sh haltward.sh --try</code></pre><span class="copy"><button type="button" class="copy-button sq" command="--copy" commandfor="linux-try" aria-label="Copy the commands to try Haltward on Linux">Copy</button><span class="tip" role="status"></span></span></div>
+          </li>
+          <li>Install it:
+            <div class="command sq"><pre tabindex="0"><code id="linux-install">sh haltward.sh --install</code></pre><span class="copy"><button type="button" class="copy-button sq" command="--copy" commandfor="linux-install" aria-label="Copy the command to install Haltward on Linux">Copy</button><span class="tip" role="status"></span></span></div>
+          </li>
+          <li>Type your password when it asks.</li>
+        </ol>
+      </article>
+    </div>
+  </section>
+
+  <section aria-labelledby="after">
+    <h2 id="after">Once it is on</h2>
+    <dl>
+      <div><dt>Check that it works</dt><dd>Open <code>blocked.haltward.invalid</code> in your browser. It is a made-up website that Haltward always blocks, so you should get a notification.</dd></div>
+      <div><dt>Updates</dt><dd>New versions install themselves. You can turn that off under Guards, or look for one yourself under Settings.</dd></div>
+      <div><dt>Remove it</dt><dd>On a Mac, open Uninstall Haltward in Applications. On Windows, use Settings, then Apps. On Linux, use your software app. Your internet settings go back to how they were.</dd></div>
+      <div><dt>What it cannot do</dt><dd>It is young, it will miss things, and it does not replace your antivirus. Keep that on. <a href="https://github.com/badd-rabbit/haltward/blob/main/docs/STATUS.md">What works and where it was tested</a></dd></div>
+    </dl>
+  </section>
+</main>
+<footer><a href="https://github.com/badd-rabbit/haltward">Source code</a> <a href="https://github.com/badd-rabbit/haltward/issues">Report a problem</a> <a href="https://github.com/badd-rabbit/haltward/releases">All versions</a></footer>
+</body>
+</html>

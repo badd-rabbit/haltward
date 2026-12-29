@@ -34,6 +34,9 @@ struct Cli {
     /// Remove Haltward and restore your settings.
     #[arg(long, group = "mode")]
     uninstall: bool,
+    /// For the guard: put this version in place of the installed one.
+    #[arg(long, hide = true, requires = "install", value_name = "STEP")]
+    update: Option<install::Step>,
     /// What to do with quarantined files when uninstalling. Asks if not given.
     #[arg(long, requires = "uninstall", value_name = "CHOICE")]
     quarantine: Option<install::Keep>,
@@ -78,7 +81,9 @@ enum Action {
         #[arg(long, hide = true, conflicts_with = "command")]
         hook: bool,
     },
-    /// Show what is protecting this computer.
+    /// Look for a newer version of Haltward and install it. This also happens by itself every day.
+    Update,
+    /// Show what is protecting this computer, and what was found on it.
     Status,
     /// Show what Haltward found and did.
     History,
@@ -127,6 +132,8 @@ enum GuardName {
     Commands,
     Files,
     Links,
+    /// Installing new versions of Haltward by itself.
+    Updates,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -144,6 +151,7 @@ fn guard(name: GuardName, state: OnOff) -> Result<u8, String> {
         GuardName::Commands => (Switch::Commands, "commands"),
         GuardName::Files => (Switch::Files, "files"),
         GuardName::Links => (Switch::Links, "links"),
+        GuardName::Updates => (Switch::Updates, "updates"),
     };
     let on = state == OnOff::On;
     if !install::is_root() && std::env::var_os("HALTWARD_SOCKET").is_none() {
@@ -173,8 +181,12 @@ fn other(cli: Cli) -> Result<u8, String> {
     if let Some(file) = cli.package {
         return install::package(&file);
     }
+    if let Some(step) = cli.update {
+        return install::update(step);
+    }
     match cli.action {
         Some(Action::Status) => service::status(),
+        Some(Action::Update) => service::act(&Request::Update),
         Some(Action::History) => service::history(),
         Some(Action::Quarantine { action: None }) => service::quarantine(),
         Some(Action::Quarantine { action: Some(QuarantineAction::Restore { number }) })

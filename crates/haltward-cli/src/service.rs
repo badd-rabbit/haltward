@@ -1,7 +1,7 @@
 //! Commands that talk to the background service, and the notifier that runs in each user's session.
 
 use crate::messages::safe;
-use haltward_ipc::{Client, ClientError, Event, GuardState, Outcome, Request, Response, SOCKET};
+use haltward_ipc::{Client, ClientError, Event, Found, GuardState, Outcome, Request, Response, SOCKET};
 use std::path::PathBuf;
 #[cfg(unix)]
 use std::process::Command;
@@ -51,6 +51,15 @@ pub fn status() -> Result<u8, String> {
         if guard.state == GuardState::Off {
             println!("    Turn it on with `haltward guard {} on`.", guard.name.to_lowercase());
         }
+    }
+    let Found { commands, websites, files, to_check } = status.found;
+    println!("\nFound on this computer so far:");
+    println!("  Dangerous commands stopped: {commands}");
+    println!("  Dangerous websites blocked: {websites}");
+    println!("  Dangerous files locked away: {files}");
+    println!("  Things for you to check: {to_check}");
+    if status.found != Found::default() {
+        println!("See them with `haltward history`.");
     }
     Ok(if all_on { 0 } else { 2 })
 }

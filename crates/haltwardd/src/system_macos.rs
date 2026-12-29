@@ -1,8 +1,10 @@
 //! Places and people on macOS.
 
 use std::fs;
+use std::io;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 const DATA: &str = "/Library/Application Support/Haltward/data";
 pub const REFUSED: &str = "macOS does not let Haltward look in:";
@@ -27,6 +29,18 @@ pub fn folders() -> Vec<PathBuf> {
         }
     }
     folders
+}
+
+pub fn tar() -> PathBuf {
+    "/usr/bin/tar".into()
+}
+
+/// Starts the installer of a new version. launchd ends everything in the same process group as a service it stops,
+/// so the installer gets its own.
+pub fn launch(installer: &Path) -> io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    let mut command = Command::new(installer);
+    command.args(["--install", "--update", "new"]).process_group(0).stdin(Stdio::null()).spawn().map(drop)
 }
 
 pub fn person_at_the_screen() -> u32 {

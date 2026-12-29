@@ -43,6 +43,8 @@ pub enum Request {
     },
     /// Look for a newer threat list now. Can take minutes.
     UpdateThreats,
+    /// Look for a newer Haltward now, and install it.
+    Update,
     /// Continue as the helper in this account, which hands over files from private folders.
     Helper,
     /// Keep the connection open and send each new event.
@@ -56,6 +58,8 @@ pub enum Switch {
     Commands,
     Files,
     Links,
+    /// Installing new versions of Haltward by itself.
+    Updates,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -74,7 +78,38 @@ pub struct Status {
     pub version: String,
     pub since: u64,
     pub guards: Vec<Guard>,
+    #[serde(default)]
+    pub found: Found,
 }
+
+/// How often something turned up on this computer, as far back as the history goes. Only what the person who asks
+/// may see.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Found {
+    /// Dangerous commands that were stopped.
+    pub commands: u64,
+    /// Dangerous websites that were blocked.
+    pub websites: u64,
+    /// Dangerous files that were locked away.
+    pub files: u64,
+    /// What Haltward was not sure about, or could not deal with.
+    pub to_check: u64,
+}
+
+impl Found {
+    pub fn add(&mut self, event: &Event) {
+        let count = match event.outcome {
+            Outcome::Stopped if event.rules.iter().any(|rule| rule == BAD_WEBSITE) => &mut self.websites,
+            Outcome::Stopped => &mut self.commands,
+            Outcome::Quarantined => &mut self.files,
+            Outcome::Noticed | Outcome::Failed => &mut self.to_check,
+        };
+        *count += 1;
+    }
+}
+
+/// The rule given for a blocked website.
+pub const BAD_WEBSITE: &str = "bad-website";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Guard {

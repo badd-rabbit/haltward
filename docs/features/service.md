@@ -20,6 +20,21 @@ The folders below are those of macOS. Linux and Windows have their own lists fur
 
 Measured on one Mac with a release build, the full threat list and an almost empty folder: 0.9% of one core when idle, 57 MB of memory, a dangerous command stopped in about 37 ms, and about 0.3 ms added to each website lookup. The list takes about 2 seconds to load, and file checks start after that. Commands are watched from the start.
 
+## What was found
+
+`haltward status` and the window's Home page count dangerous commands stopped, dangerous websites blocked, dangerous files locked away, and things to check. The counts come from this computer's own history, not from the threat list, which is the same everywhere. People see their own numbers, administrators see all. A blocked website belongs to whoever is at the screen, or to root when nobody is. Counts go down when the history drops its older file. Each find also gives a notification.
+
+## Updates
+
+**Code:** `updates.rs`, `haltward-pack/src/release.rs`, and `update` in `haltward-cli/src/install.rs`.
+
+- Ten minutes after it starts and then every day, the service downloads `release.signed`. It goes on only if the signature is right and the version is higher than its own. Then it downloads the archive for this system and checks size and SHA-256.
+- Everything is unpacked in `data/updates`, which only an administrator can open.
+- The new version's own `haltward --install --update new` runs outside the service. It copies the installed programs, replaces them and waits until the guard runs. If it does not, the copy puts itself back. Settings, history and quarantine stay either way.
+- A version is tried three times. After that `haltward status` says it is paused. `haltward update` and the button under Settings try again. They need no password, because only a newer, signed version can be installed, and they work once a minute.
+- `haltward guard updates off` stops the daily look and needs the password.
+- On Windows, open windows and notifications go on as the old version until the next sign-in.
+
 ## What installing adds on macOS
 
 | Path | Why |
@@ -77,7 +92,7 @@ Measured on one laptop with an unoptimised build: Windows reports a program afte
 
 - Downloads and Desktop are checked only while their owner is signed in and has clicked Allow. `haltward status` says when that is missing and what to do.
 - After Don't Allow, the helper starts again every minute, because macOS tells only a fresh program that the answer has changed.
-- Builds are signed without an identity, so macOS may ask again after an update. See [risk checks](../decisions/0002-risk-checks.md).
+- Copies built from source are signed without an identity, so macOS may ask again after installing over them. Released ones keep one identity. See [risk checks](../decisions/0002-risk-checks.md).
 - The first check of a full Desktop, and one after the detection rules change, still reads every file. On one Mac with 245,000 files there, the version before `data/seen` used 10 to 30% of a core for over 25 minutes, after every restart. Now the first check takes about an hour at 8% of a core, with up to 200 MB of memory in the readings. After a restart the guard and its helper are quiet within 14 minutes, and the guard does 15 seconds of work instead of 280. At rest the guard then uses 0.5% of a core.
 - `data/seen` is saved every five minutes and when the service stops. After a crash, the last few minutes are checked again.
 - Notifications appear under the name Script Editor.

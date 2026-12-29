@@ -13,6 +13,7 @@ export function demoBridge(scene: string): Bridge {
     { name: "Files", state: "on", detail: "Checking new files in Downloads, Desktop and shared folders." },
     { name: "Links", state: "on", detail: "Checking the websites every app opens." },
     { name: "Threat list", state: "on", detail: "375214 websites and 4120 malware fingerprints, made today." },
+    { name: "Updates", state: "on", detail: "This is version 0.1.0. Newer ones are installed by themselves." },
   ];
   if (scene === "attention")
     Object.assign(guards[1]!, {
@@ -44,7 +45,7 @@ export function demoBridge(scene: string): Bridge {
     return value();
   };
   return {
-    status: () => answer<Status>(() => ({ version: "0.1.0", since: ago(3000), guards: structuredClone(guards) })),
+    status: () => answer<Status>(() => ({ version: "0.1.0", since: ago(3000), guards: structuredClone(guards), found: quietly ? { commands: 0, websites: 0, files: 0, to_check: 0 } : { commands: 1, websites: 1, files: 1, to_check: 2 } })),
     history: () => answer(() => history),
     quarantine: () => answer(() => held),
     remove: async (id) => {
@@ -53,6 +54,7 @@ export function demoBridge(scene: string): Bridge {
       return "Deleted.";
     },
     updateThreats: async () => (await wait(1800), "You already have the newest threat list."),
+    update: async () => (await wait(1800), "You already have the newest version."),
     admin: async (action) => {
       await wait(900);
       if (scene === "cancel") throw { kind: "cancelled", message: "Nothing was changed." };

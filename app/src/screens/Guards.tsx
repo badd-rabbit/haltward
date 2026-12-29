@@ -14,6 +14,7 @@ const about: { id: SwitchName; name: string; what: string; without: string }[] =
   { id: "commands", name: "Commands", what: "Stops programs that follow a known attack pattern.", without: "Pasted commands that steal passwords will not be stopped." },
   { id: "files", name: "Files", what: "Locks away new files that are known malware.", without: "New files will not be checked until you turn this on again." },
   { id: "links", name: "Links", what: "Refuses websites known for stealing passwords or money.", without: "Known phishing websites will open like any other." },
+  { id: "updates", name: "Updates", what: "Installs new versions of Haltward by itself.", without: "Fixes and new checks will not reach this computer until you install them yourself." },
 ];
 
 export function Guards() {
@@ -57,7 +58,7 @@ export function Guards() {
   return (
     <>
       <h1 className="page-title">Guards</h1>
-      <p className="page-note">Changing Commands, Files or Links needs your {askedFor() === "password" ? "computer password" : "permission"}, so nothing else can do it for you.</p>
+      <p className="page-note">Changing any of the first four needs your {askedFor() === "password" ? "computer password" : "permission"}, so nothing else can do it for you.</p>
       <Handoff ready={status !== null} skeleton={<GuardsSkeleton />}>
         {about.map(({ id, name, what, without }) => {
           const guard = status?.guards.find((guard) => guard.name === name);
@@ -161,7 +162,7 @@ function GuardRow({ id, name, on, busy, without, onTurn, children }: Row) {
 function GuardsSkeleton() {
   return (
     <>
-      {[0, 1, 2, 3].map((line) => (
+      {[0, 1, 2, 3, 4].map((line) => (
         <div key={line} className="setting" style={{ height: 80 }}>
           <div style={{ display: "grid", gap: 12 }}>
             <Bone width={96} height={14} />

@@ -23,6 +23,7 @@ export const tauriBridge: Bridge = {
   quarantine: () => ask({ ask: "quarantine" }),
   remove: (id) => ask({ ask: "delete", id }),
   updateThreats: () => ask({ ask: "update_threats" }),
+  update: () => ask({ ask: "update" }),
   admin: (action) => invoke("admin", { action }),
   scan: (place, tell) => {
     const progress = new Channel<ScanProgress>();

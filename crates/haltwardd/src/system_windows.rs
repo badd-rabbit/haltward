@@ -4,7 +4,7 @@ pub use haltward_platform::person_at_the_screen;
 pub use haltward_platform::places::tool;
 use haltward_platform::places::{program_data, program_files, shared_files, windows};
 use std::path::{Component, Path, PathBuf, Prefix};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use winreg::RegKey;
 use winreg::enums::{HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ};
 
@@ -26,6 +26,20 @@ pub fn protect(folder: &Path) -> std::io::Result<()> {
         return Ok(());
     }
     Err(std::io::Error::other(format!("{} could not be protected", folder.display())))
+}
+
+pub fn tar() -> PathBuf {
+    tool("tar.exe")
+}
+
+/// Starts the installer of a new version. Windows leaves it alone when it stops this service.
+pub fn launch(installer: &Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const NO_WINDOW: u32 = 0x0800_0000;
+    let mut command = Command::new(installer);
+    // A program keeps the folder it was started from in use, so not the one that is cleaned up later.
+    command.args(["--install", "--update", "new"]).current_dir(windows()).creation_flags(NO_WINDOW);
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop)
 }
 
 /// The account this program runs as. 0 for Windows itself.

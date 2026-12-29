@@ -84,7 +84,12 @@ fn open(socket: &Path) -> std::io::Result<Stream> {
 
 /// Downloading the list may take the service five minutes.
 fn patience(request: &Request) -> Duration {
-    Duration::from_secs(if *request == Request::UpdateThreats { 330 } else { 10 })
+    Duration::from_secs(match request {
+        Request::UpdateThreats => 930,
+        // Two downloads, the second one large.
+        Request::Update => 1830,
+        _ => 10,
+    })
 }
 
 fn send(reader: &mut BufReader<Stream>, request: &Request) -> Result<(), ClientError> {

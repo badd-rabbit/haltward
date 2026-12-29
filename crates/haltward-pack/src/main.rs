@@ -1,11 +1,13 @@
-//! Builds the threat pack. Runs on GitHub every day, or by hand. Never ships to people.
+//! Builds the threat pack every day, and signs new versions of Haltward. Runs on GitHub, or by hand. Never ships to people.
 
 mod filter;
 
 use clap::{Parser, Subcommand};
 use filter::PublicSuffixes;
 use haltward_engine::{DomainList, Engine, HashList, inspect_rules};
-use haltward_pack::{Pack, RuleFile, Source, open, parse_key, public_key, seal};
+use haltward_pack::{
+    Archive, Pack, Release, RuleFile, Source, open, open_release, parse_key, public_key, seal, seal_release,
+};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -66,6 +68,19 @@ enum Action {
         #[arg(long)]
         harmless: Vec<PathBuf>,
     },
+    /// Sign a new version of Haltward.
+    Release {
+        /// The signing key. Without it, the key is read from HALTWARD_RELEASE_KEY.
+        #[arg(long)]
+        key: Option<PathBuf>,
+        #[arg(long)]
+        version: String,
+        #[arg(long)]
+        out: PathBuf,
+        /// The archives, such as `haltward-macos.tar.gz`. The name says which system each one is for.
+        #[arg(required = true)]
+        archives: Vec<PathBuf>,
+    },
 }
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
@@ -86,11 +101,7 @@ fn main() -> Outcome<()> {
             Ok(())
         }
         Action::Build { key, out, work, harmless } => {
-            let key = key.map_or_else(
-                || Ok(std::env::var("HALTWARD_PACK_KEY")?),
-                |f| Ok::<_, Box<dyn std::error::Error>>(fs::read_to_string(f)?),
-            )?;
-            let key = parse_key(&key).ok_or("the signing key is not 64 hexadecimal digits")?;
+            let key = signing_key(key, "HALTWARD_PACK_KEY")?;
             let pack = build(&work, &harmless)?;
             let sealed = seal(&pack, &key)?;
             open(&sealed, &public_key(&key))?;
@@ -98,7 +109,25 @@ fn main() -> Outcome<()> {
             println!("Wrote {} ({:.1} MB).", out.display(), sealed.len() as f64 / 1e6);
             Ok(())
         }
+        Action::Release { key, version, out, archives } => {
+            let key = signing_key(key, "HALTWARD_RELEASE_KEY")?;
+            let archives = archives.iter().map(|file| Archive::of(file)).collect::<Result<_, _>>()?;
+            let sealed = seal_release(&Release { version, archives }, &key)?;
+            // What nobody could install must not be published.
+            let release = open_release(&sealed, &public_key(&key))?;
+            fs::write(&out, sealed)?;
+            println!("Wrote {} for Haltward {}.", out.display(), release.version);
+            Ok(())
+        }
     }
+}
+
+fn signing_key(file: Option<PathBuf>, variable: &str) -> Outcome<[u8; 32]> {
+    let key = match file {
+        Some(file) => fs::read_to_string(file)?,
+        None => std::env::var(variable)?,
+    };
+    Ok(parse_key(&key).ok_or("the signing key is not 64 hexadecimal digits")?)
 }
 
 fn build(work: &Path, harmless: &[PathBuf]) -> Outcome<Pack> {

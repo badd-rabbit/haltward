@@ -4,7 +4,7 @@ Haltward sits quietly in the background and steps in when something on your comp
 
 When it stops something, it tells you in one or two plain sentences. No scores, no scary red dashboards.
 
-It's free, it's open source, and there's no account. It doesn't send your files, commands or browsing anywhere. The only thing it does online by itself is download its threat list once a day.
+It's free, it's open source, and there's no account. It doesn't send your files, commands or browsing anywhere. The only things it does online by itself are downloading its threat list and looking for a new version, once a day.
 
 ## Before you rely on it
 
@@ -26,7 +26,7 @@ If it's only suspicious and not sure, it tells you and leaves the decision to yo
 
 ## Install on a Mac
 
-There's no download-and-double-click version yet, so you'll build it yourself. It's mostly waiting. You need about 6 GB of free space.
+Everything happens in the terminal. There's no ready-made version to download yet, so you'll build it yourself. It's mostly waiting. You need about 6 GB of free space.
 
 **1. Get Apple's command line tools.** If you already have them, this just says so.
 
@@ -205,7 +205,8 @@ These need the background guard:
 
 | Type this | To |
 |---|---|
-| `haltward status` | See what's switched on |
+| `haltward status` | See what's switched on and what was found on this computer |
+| `haltward update` | Look for a new version and install it |
 | `haltward history` | See what it found and did |
 | `haltward quarantine` | List locked-away files. Add `restore NUMBER` or `delete NUMBER` |
 | `haltward links allow example.com` | Stop blocking a website |
@@ -223,6 +224,8 @@ git pull && cargo build --release --workspace && (cd app && npm ci && npm run ta
 ```
 
 macOS may ask you to click Allow again afterwards. On Linux the same line works with `-- --no-bundle` added after `tauri build`. On Windows, run `git pull`, then repeat step 3 from `cargo build` and step 5.
+
+Once there are ready-made versions, Haltward will look for a new one every day and install it by itself, after checking its signature. `haltward update` and the button under Settings look right away. Until then they say that no update could be found. To keep a version you built yourself, run `haltward guard updates off`.
 
 To remove it from a Mac, open "Uninstall Haltward" in Applications. On Linux, use your software app or `sudo apt remove haltward`. On Windows, open Settings > Apps. `haltward --uninstall` works everywhere too. Your internet settings go back to how they were.
 

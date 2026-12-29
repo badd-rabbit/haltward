@@ -12,6 +12,7 @@
 - Commands are detected and stopped just after they start. An optional shell add-on, offered during setup, checks them before they start.
 - Rust service with a Tauri window.
 - `--try` previews without installing. `--install` installs like a normal installer and adds an uninstaller.
+- People install from the terminal. No installers to double-click, such as `.pkg`, `.exe` or `.deb` files (2026-12-30).
 - 60-30-10 colours, Mist and cobalt. Squircle corners everywhere. Toggle squash, hold to confirm, tap pill glide, skeleton handoff, button progress, origin-aware menu and a liquid button.
 - Linked Markdown that lets any AI agent follow the project.
 

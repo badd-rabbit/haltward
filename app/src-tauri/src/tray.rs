@@ -92,7 +92,7 @@ fn words(answer: Option<&Response>) -> (&'static str, bool) {
     let any = |state| status.guards.iter().any(|guard| guard.state == state);
     if any(GuardState::NeedsPermission) || any(GuardState::Failed) {
         ("Haltward needs your attention", false)
-    } else if any(GuardState::Off) {
+    } else if status.guards.iter().any(|guard| guard.state == GuardState::Off && guard.name != "Updates") {
         ("A guard is turned off", false)
     } else {
         ("Your computer is guarded", true)
@@ -108,7 +108,8 @@ mod tests {
     fn the_gate_is_shut_only_when_everything_is_on() {
         let status = |state| {
             let guard = Guard { name: "Files".into(), state, detail: String::new() };
-            Response::Status(Status { version: String::new(), since: 0, guards: vec![guard] })
+            let found = haltward_ipc::Found::default();
+            Response::Status(Status { version: String::new(), since: 0, guards: vec![guard], found })
         };
         assert!(words(Some(&status(GuardState::On))).1);
         assert!(words(Some(&status(GuardState::Paused))).1);

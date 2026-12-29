@@ -50,6 +50,7 @@ fn is_plain(request: &Request) -> bool {
             | Request::Quarantine
             | Request::Delete { .. }
             | Request::UpdateThreats
+            | Request::Update
     )
 }
 

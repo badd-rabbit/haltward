@@ -53,7 +53,9 @@ impl Action {
         match self {
             Self::Install => "Haltward wants to install its background guard.".into(),
             Self::Switch { guard, on } => {
-                format!("Haltward wants to turn {} the {} guard.", if *on { "on" } else { "off" }, name(*guard))
+                let what =
+                    if *guard == Switch::Updates { "its updates" } else { &format!("the {} guard", name(*guard)) };
+                format!("Haltward wants to turn {} {what}.", if *on { "on" } else { "off" })
             }
             Self::Restore { .. } => "Haltward wants to put a quarantined file back and trust it.".into(),
             Self::AllowSite { site } => format!("Haltward wants to stop blocking {site}."),
@@ -79,6 +81,7 @@ fn name(guard: Switch) -> &'static str {
         Switch::Commands => "commands",
         Switch::Files => "files",
         Switch::Links => "links",
+        Switch::Updates => "updates",
     }
 }
 

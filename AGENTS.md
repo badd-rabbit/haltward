@@ -1,6 +1,6 @@
 # Haltward: start here
 
-**Purpose:** the entry point for any AI agent or person working on Haltward. **Status:** phases 0 to 6 built, 0 to 5 installed on one Mac, see [STATUS](docs/STATUS.md).
+**Purpose:** the entry point for any AI agent or person working on Haltward. **Status:** all phases built, nothing released yet, see [STATUS](docs/STATUS.md).
 
 Haltward is a background guard for macOS, Windows and Linux. A Rust service detects malicious files, links and commands. A Tauri window shows what happened.
 
@@ -15,7 +15,7 @@ Haltward is a background guard for macOS, Windows and Linux. A Rust service dete
 7. Nothing about the user leaves the machine. Redact commands before showing or saving them.
 8. Never load precompiled YARA rules from outside. Verify the signature, then compile from source.
 9. Messages say what happened, what we did and what to do, in plain words.
-10. Never put the signing key in the repository, a log or a message.
+10. Never put a signing key in the repository, a log or a message.
 11. Ask the owner before publishing, releasing or creating accounts.
 
 ## How to work
@@ -40,7 +40,7 @@ npm test
 npm run tauri build
 ```
 
-On a computer where Haltward is installed, two tests fail because the real guard stops their fake attacks first: `dangerous_commands_end_and_ordinary_ones_carry_on` and `preview_reports_new_and_already_running_commands_without_touching_anything`. GitHub runs them without it.
+On a computer where Haltward is installed, the tests with pretend attacks can fail, because the real guard gets there first. On Linux those are `dangerous_commands_end_and_ordinary_ones_carry_on`, `a_dangerous_file_is_held_restored_and_deleted`, `a_guard_that_is_off_leaves_files_alone_and_catches_up_later`, `preview_reports_new_and_already_running_commands_without_touching_anything` and `scan_reports_and_sets_the_exit_code`. GitHub runs them without it.
 
 To look for false alarms, feed real scripts to the tuning aid:
 
@@ -76,3 +76,4 @@ Point the terminal app or the window at it with `HALTWARD_SOCKET=/tmp/haltward-t
 | [Plan, phase 4](docs/superpowers/plans/2026-12-27-phase-4.md) | The DNS guard and threat list |
 | [Plan, phase 5](docs/superpowers/plans/2026-12-28-phase-5.md) | The window, tray and first run |
 | [Plan, phase 6](docs/superpowers/plans/2026-12-28-phase-6.md) | The shell add-on |
+| [Plan, phase 8](docs/superpowers/plans/2026-12-30-phase-8.md) | Downloads, signing, updates and the download page |

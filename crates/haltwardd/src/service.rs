@@ -7,7 +7,8 @@ use crate::links::Links;
 use crate::quarantine::{Quarantine, open_path, private_folder};
 use crate::seen::{Key, Seen};
 use crate::threats::{Source, Threats};
-use crate::{lock, messages, seen, server, system};
+use crate::updates::{Channel, Updates};
+use crate::{lock, messages, seen, server, system, updates};
 use haltward_engine::{Checker, DomainList, Engine, Report, Verdict, analyze_command, analyze_program};
 use haltward_ipc::{Event, Guard, GuardState, Request, Response, Status, Switch};
 use haltward_platform::{ProcessEvent, ProcessWatcher, StopError, stop};
@@ -43,6 +44,7 @@ pub struct Config {
     pub expects_helper: bool,
     pub links: Option<Links>,
     pub threats: Source,
+    pub updates: Option<Channel>,
     /// For tests: only judge programs started by this one, so real programs are never touched.
     pub only_under: Option<u32>,
     /// Windows asks its services to stop in its own way, instead of with a signal.
@@ -64,6 +66,7 @@ impl Config {
             expects_helper: cfg!(target_os = "macos"),
             links: Some(Links::installed()),
             threats: Source::installed(),
+            updates: Channel::installed(),
             only_under: None,
             stop: None,
         }
@@ -84,12 +87,13 @@ pub struct Settings {
     pub commands: bool,
     pub files: bool,
     pub links: bool,
+    pub updates: bool,
     allowed_sites: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { commands: true, files: true, links: true, allowed_sites: vec![] }
+        Self { commands: true, files: true, links: true, updates: true, allowed_sites: vec![] }
     }
 }
 
@@ -98,6 +102,7 @@ pub struct Service {
     pub settings: Mutex<Settings>,
     allowed_sites: Mutex<DomainList>,
     pub threats: Threats,
+    updates: Option<Updates>,
     /// Set before the service ends, so no guard starts something new.
     pub stopping: AtomicBool,
     pub links: Mutex<Guard>,
@@ -145,6 +150,7 @@ pub fn run(config: Config) -> Result<(), String> {
         allowed_sites: Mutex::new(DomainList::parse(&settings.allowed_sites.join("\n"))),
         settings: Mutex::new(settings),
         threats: Threats::new(config.threats, &config.data)?,
+        updates: config.updates.map(|channel| Updates::new(channel, &config.data)),
         stopping: AtomicBool::new(false),
         links: guard("Links"),
         links_thread: Mutex::default(),
@@ -212,6 +218,10 @@ pub fn run(config: Config) -> Result<(), String> {
     start("files", Box::new(move || files.guard_files(config.folders)))?;
     let threats = Arc::clone(&service);
     start("threats", Box::new(move || threats.threats.run()))?;
+    if service.updates.is_some() {
+        let updates = Arc::clone(&service);
+        start("updates", Box::new(move || updates.keep_updated()))?;
+    }
     if let Some(links) = config.links {
         let guard = Arc::clone(&service);
         let thread = start("links", Box::new(move || guard.guard_links(&links)))?;
@@ -227,12 +237,16 @@ impl Service {
             Request::Status => Response::Status(Status {
                 version: env!("CARGO_PKG_VERSION").into(),
                 since: self.since,
-                guards: vec![
+                guards: [
                     lock(&self.commands).clone(),
                     self.files_status(user),
                     lock(&self.links).clone(),
                     self.threats.status(),
-                ],
+                ]
+                .into_iter()
+                .chain(self.updates.as_ref().map(|updates| updates.status(lock(&self.settings).updates)))
+                .collect(),
+                found: lock(&self.history).found(user),
             }),
             Request::History { limit } => Response::History(lock(&self.history).recent(limit.min(MOST_HISTORY), user)),
             Request::Quarantine => Response::Quarantine(self.quarantine.list(user)),
@@ -248,11 +262,17 @@ impl Service {
                     Switch::Commands => settings.commands = on,
                     Switch::Files => settings.files = on,
                     Switch::Links => settings.links = on,
+                    Switch::Updates => settings.updates = on,
                 });
                 let what = match guard {
                     Switch::Commands => "Commands",
                     Switch::Files => "Files",
                     Switch::Links => "Links",
+                    Switch::Updates => {
+                        let word =
+                            if on { "installs new versions by itself again" } else { "no longer updates itself" };
+                        return Response::Done(format!("Haltward {word}."));
+                    }
                 };
                 Response::Done(format!("{what} are {}.", if on { "checked again" } else { "no longer checked" }))
             }
@@ -270,6 +290,14 @@ impl Service {
                 Ok(true) => Response::Done("Haltward now uses the newest threat list.".into()),
                 Ok(false) => Response::Done("You already have the newest threat list.".into()),
                 Err(error) => Response::Error(format!("The threat list was not updated: {error}")),
+            },
+            Request::Update => match self.updates.as_ref().map(Updates::update_now) {
+                None => Response::Error("This copy of Haltward cannot update itself.".into()),
+                Some(Ok(Some(version))) => Response::Done(format!(
+                    "Haltward {version} is being installed. The guard is back in about a minute."
+                )),
+                Some(Ok(None)) => Response::Done("You already have the newest version.".into()),
+                Some(Err(error)) => Response::Error(format!("Haltward was not updated: {error}")),
             },
             Request::AllowSite { site } => {
                 let site = site.trim().trim_end_matches('.').to_ascii_lowercase();
@@ -305,6 +333,26 @@ impl Service {
                 Err(error) => Response::Error(format!("The file was not deleted because {error}.")),
             },
             Request::Watch | Request::Helper => Response::Error("That needs its own connection.".into()),
+        }
+    }
+
+    fn keep_updated(&self) {
+        let Some(updates) = &self.updates else { return };
+        // Not at once: an update may just be finishing, and starting up is busy enough.
+        let mut next = crate::now() + updates::FIRST_LOOK;
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+            if crate::now() < next || !lock(&self.settings).updates {
+                continue;
+            }
+            let wait = match updates.update() {
+                Ok(_) => updates::LOOK_EVERY,
+                Err(error) => {
+                    eprintln!("Haltward was not updated: {error}");
+                    updates::RETRY_EVERY
+                }
+            };
+            next = crate::now() + wait;
         }
     }
 
@@ -640,6 +688,7 @@ impl Service {
 pub fn person(user: Option<u32>) -> u32 {
     match user {
         Some(user) if user != 0 => user,
-        _ => system::person_at_the_screen(),
+        // With nobody there, it belongs to whoever runs this service: root, or the person trying it out.
+        _ => Some(system::person_at_the_screen()).filter(|user| *user != 0).unwrap_or_else(system::me),
     }
 }

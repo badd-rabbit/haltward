@@ -1,11 +1,13 @@
 /** Everything the window can ask for. The Rust side is in `src-tauri/src`. */
 export type GuardState = "on" | "off" | "needs_permission" | "paused" | "failed";
 export type Guard = { name: string; state: GuardState; detail: string };
-export type Status = { version: string; since: number; guards: Guard[] };
+/** How often something turned up on this computer. */
+export type Found = { commands: number; websites: number; files: number; to_check: number };
+export type Status = { version: string; since: number; guards: Guard[]; found: Found };
 export type Outcome = "stopped" | "quarantined" | "noticed" | "failed";
 export type Happening = { time: number; outcome: Outcome; title: string; body: string; subject: string; rules: string[] };
 export type Held = { id: string; time: number; original: string; summary: string };
-export type SwitchName = "commands" | "files" | "links";
+export type SwitchName = "commands" | "files" | "links" | "updates";
 
 /** Choices that need the administrator password. */
 export type AdminAction =
@@ -33,6 +35,8 @@ export type Bridge = {
   quarantine(): Promise<Held[]>;
   remove(id: string): Promise<string>;
   updateThreats(): Promise<string>;
+  /** Looks for a newer Haltward and installs it. */
+  update(): Promise<string>;
   admin(action: AdminAction): Promise<string>;
   /** Null when nothing was picked. */
   scan(place: Place, onProgress: (progress: ScanProgress) => void): Promise<ScanResult | null>;

@@ -44,6 +44,7 @@ fn start() -> Result<(), String> {
             expects_helper: false,
             links: None,
             threats: Source { key: [0; 32], link: None, bundled: PathBuf::new() },
+            updates: None,
             only_under: None,
             stop: None,
         };

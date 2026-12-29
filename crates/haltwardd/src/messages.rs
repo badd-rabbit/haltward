@@ -1,7 +1,7 @@
 //! Every sentence the service says: what happened, what we did, what to do.
 
 use haltward_engine::{Report, redact};
-use haltward_ipc::{Event, Outcome};
+use haltward_ipc::{BAD_WEBSITE, Event, Outcome};
 use std::path::Path;
 
 const LONGEST: usize = 300;
@@ -48,7 +48,7 @@ pub fn site_blocked(site: &str, user: u32) -> Event {
     );
     let report = Report::default();
     let mut event = event(&report, Outcome::Stopped, "We blocked a dangerous website", body, site, user);
-    event.rules = vec!["bad-website".into()];
+    event.rules = vec![BAD_WEBSITE.into()];
     event
 }
 

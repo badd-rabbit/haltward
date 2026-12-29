@@ -134,7 +134,11 @@ mod tests {
         short.wait().unwrap();
         let mut long = Command::new("ping").args(["-n", "30", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap();
         let (began, mut events) = (Instant::now(), vec![]);
-        while began.elapsed() < Duration::from_secs(1) {
+        // Usually a few hundredths of a second, but a busy computer can take much longer.
+        let missing = |events: &[crate::ProcessEvent]| {
+            [short.id(), long.id()].iter().any(|pid| !events.iter().any(|event| event.pid == *pid))
+        };
+        while missing(&events) && began.elapsed() < Duration::from_secs(15) {
             events.extend(watcher.poll().unwrap());
             std::thread::sleep(Duration::from_millis(5));
         }

@@ -1,0 +1,3 @@
+# Windows computers without developer tools lack the library that programs otherwise need to start.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

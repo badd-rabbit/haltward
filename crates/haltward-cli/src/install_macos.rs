@@ -5,7 +5,8 @@
 //! special rights.
 
 use super::{
-    Keep, ask_about_quarantine, copy, folder, is_root, offer_shell, remove, wait_until_running, with_password, write,
+    Keep, ask_about_quarantine, copy, copy_folder, folder, is_root, offer_shell, remove, wait_until_running,
+    with_password, write,
 };
 use crate::{service, shell};
 use std::fs;
@@ -23,6 +24,9 @@ const WATCHDOG: &str = "org.haltward.watchdog";
 const NOTIFIER: &str = "org.haltward.notifier";
 /// The window's own bundle identifier, also given in `app/src-tauri/tauri.conf.json`.
 const WINDOW: &str = "org.haltward.window";
+
+const GUARD_APP: &str = "Haltward Guard.app";
+const HELPER_APP: &str = "Haltward.app";
 
 /// Every path Haltward creates. `root` is `/`, or a test folder.
 struct Layout {
@@ -45,8 +49,8 @@ impl Layout {
     fn new(root: &Path) -> Self {
         let base = root.join("Library/Application Support/Haltward");
         Self {
-            app: base.join("Haltward Guard.app"),
-            helper: base.join("Haltward.app"),
+            app: base.join(GUARD_APP),
+            helper: base.join(HELPER_APP),
             base,
             service: root.join(format!("Library/LaunchDaemons/{SERVICE}.plist")),
             watchdog: root.join(format!("Library/LaunchDaemons/{WATCHDOG}.plist")),
@@ -68,42 +72,19 @@ impl Layout {
 
     fn write(&self) -> io::Result<()> {
         let here = std::env::current_exe()?.canonicalize()?;
-        // When the installed copy installs itself again, the other files are inside the guard.
-        let find = |name: &str, installed: PathBuf| {
-            Some(here.with_file_name(name)).filter(|file| file.is_file()).unwrap_or(installed)
-        };
-        let guard = find("haltwardd", self.guard());
-        let list = find("threats.pack", self.app.join("Contents/Resources/threats.pack"));
-        if !guard.is_file() {
-            return Err(io::Error::other(format!("{} is missing. Build it first", guard.display())));
-        }
         folder(&self.base)?;
-        // Build beside the old copy, then swap, so a failed copy never leaves half an app.
-        let fresh = self.base.join("new.app");
+        // Made beside the old copies, then swapped, so a failed copy never leaves half an app. Both are ready before
+        // either is replaced, because this program can be inside one of them.
+        let (fresh, fresh_helper) = (self.base.join("new.app"), self.base.join("new-helper.app"));
         remove(&fresh)?;
-        folder(&fresh.join("Contents/MacOS"))?;
-        write(&fresh.join("Contents/Info.plist"), app_plist(SERVICE, "Haltward Guard", "haltwardd", ""), 0o644)?;
-        icon(&fresh, include_bytes!("../assets/haltward.icns"))?;
-        copy(&guard, &fresh.join("Contents/MacOS/haltwardd"), 0o755)?;
-        // Everything still works without the list, just with fewer things to recognise.
-        if list.is_file() {
-            copy(&list, &fresh.join("Contents/Resources/threats.pack"), 0o644)?;
-        } else {
-            println!("The threat list is not included here. Haltward downloads it when it can.");
-        }
-        // Both are ready before either is replaced, because this program can be inside one of them.
-        let fresh_helper = self.base.join("new-helper.app");
         remove(&fresh_helper)?;
-        folder(&fresh_helper.join("Contents/MacOS"))?;
-        write(&fresh_helper.join("Contents/Info.plist"), app_plist(NOTIFIER, "Haltward", "haltward", REASONS), 0o644)?;
-        icon(&fresh_helper, include_bytes!("../assets/haltward.icns"))?;
-        copy(&here, &fresh_helper.join("Contents/MacOS/haltward"), 0o755)?;
-        folder(&fresh_helper.join("Contents/Resources/shell"))?;
-        for (name, script) in shell::SCRIPTS {
-            write(&fresh_helper.join("Contents/Resources/shell").join(name), script, 0o644)?;
+        if let Some(parts) = parts(&here) {
+            copy_folder(&parts.join(GUARD_APP), &fresh)?;
+            copy_folder(&parts.join(HELPER_APP), &fresh_helper)?;
+        } else {
+            make_apps(&here, &fresh, &fresh_helper)?;
         }
         for (fresh, place) in [(&fresh, &self.app), (&fresh_helper, &self.helper)] {
-            run("/usr/bin/codesign", &["--force", "--sign", "-", "--deep", &fresh.to_string_lossy()])?;
             remove(place)?;
             fs::rename(fresh, place)?;
         }
@@ -142,7 +123,11 @@ impl Layout {
 
     /// The window is optional: building it takes more tools than the guard.
     fn write_window(&self, here: &Path) -> io::Result<()> {
-        let built = ["Haltward.app", "bundle/macos/Haltward.app"].map(|place| here.with_file_name(place));
+        let parts = parts(here);
+        let built = match &parts {
+            Some(parts) => vec![parts.with_file_name("Haltward.app")],
+            None => ["Haltward.app", "bundle/macos/Haltward.app"].map(|place| here.with_file_name(place)).into(),
+        };
         let Some(built) = built.iter().find(|app| is_window(app)) else {
             if !is_window(&self.window) {
                 println!("The Haltward window is not built yet, so only the guard and the terminal command are here.");
@@ -156,7 +141,9 @@ impl Layout {
         let fresh = self.base.join("new-window.app");
         remove(&fresh)?;
         copy_folder(built, &fresh)?;
-        run("/usr/bin/codesign", &["--force", "--sign", "-", "--deep", &fresh.to_string_lossy()])?;
+        if parts.is_none() {
+            run("/usr/bin/codesign", &["--force", "--sign", "-", "--deep", &fresh.to_string_lossy()])?;
+        }
         fs::create_dir_all(self.window.parent().unwrap_or(&self.base))?;
         remove(&self.window)?;
         fs::rename(&fresh, &self.window)?;
@@ -204,6 +191,42 @@ impl Layout {
     }
 }
 
+/// Apps that were signed before release: beside this program's own app in a download, or already installed. They are
+/// copied as they are, because signing them here would make them strangers to macOS, and it would ask again.
+fn parts(here: &Path) -> Option<PathBuf> {
+    here.ancestors().nth(4).filter(|folder| folder.join(GUARD_APP).is_dir()).map(Path::to_path_buf)
+}
+
+/// From programs that were just built.
+fn make_apps(here: &Path, app: &Path, helper: &Path) -> io::Result<()> {
+    let (guard, list) = (here.with_file_name("haltwardd"), here.with_file_name("threats.pack"));
+    if !guard.is_file() {
+        return Err(io::Error::other(format!("{} is missing. Build it first", guard.display())));
+    }
+    folder(&app.join("Contents/MacOS"))?;
+    write(&app.join("Contents/Info.plist"), app_plist(SERVICE, "Haltward Guard", "haltwardd", ""), 0o644)?;
+    icon(app, include_bytes!("../assets/haltward.icns"))?;
+    copy(&guard, &app.join("Contents/MacOS/haltwardd"), 0o755)?;
+    // Everything still works without the list, just with fewer things to recognise.
+    if list.is_file() {
+        copy(&list, &app.join("Contents/Resources/threats.pack"), 0o644)?;
+    } else {
+        println!("The threat list is not included here. Haltward downloads it when it can.");
+    }
+    folder(&helper.join("Contents/MacOS"))?;
+    write(&helper.join("Contents/Info.plist"), app_plist(NOTIFIER, "Haltward", "haltward", REASONS), 0o644)?;
+    icon(helper, include_bytes!("../assets/haltward.icns"))?;
+    copy(here, &helper.join("Contents/MacOS/haltward"), 0o755)?;
+    folder(&helper.join("Contents/Resources/shell"))?;
+    for (name, script) in shell::SCRIPTS {
+        write(&helper.join("Contents/Resources/shell").join(name), script, 0o644)?;
+    }
+    for app in [app, helper] {
+        run("/usr/bin/codesign", &["--force", "--sign", "-", "--deep", &app.to_string_lossy()])?;
+    }
+    Ok(())
+}
+
 /// For tests: lays out or removes the files under `root` without starting anything.
 pub fn stage(root: &Path, remove_again: Option<Keep>) -> Result<u8, String> {
     let layout = Layout::new(root);
@@ -215,6 +238,26 @@ pub fn stage(root: &Path, remove_again: Option<Keep>) -> Result<u8, String> {
     Ok(0)
 }
 
+pub fn put_in_place() -> Result<(), String> {
+    let layout = Layout::new(Path::new("/"));
+    stop_services(&layout)?;
+    layout.write().and_then(|()| start_services(&layout)).map_err(|e| e.to_string())?;
+    wait_until_running()
+}
+
+/// Laid out like a download, so its own installer can put it back.
+pub fn keep_copy(to: &Path) -> io::Result<()> {
+    let layout = Layout::new(Path::new("/"));
+    let parts = to.join("Parts");
+    folder(to)?;
+    copy_folder(&layout.app, &parts.join(GUARD_APP))?;
+    copy_folder(&layout.helper, &parts.join(HELPER_APP))?;
+    if is_window(&layout.window) {
+        copy_folder(&layout.window, &to.join("Haltward.app"))?;
+    }
+    symlink("Parts/Haltward.app/Contents/MacOS/haltward", to.join("haltward"))
+}
+
 pub fn install() -> Result<u8, String> {
     if !is_root() {
         println!("Haltward needs your password to install a background guard.");
@@ -224,10 +267,8 @@ pub fn install() -> Result<u8, String> {
         }
         return Ok(code);
     }
-    let layout = Layout::new(Path::new("/"));
-    stop_services(&layout)?;
-    let started = layout.write().and_then(|()| start_services(&layout));
-    if let Err(error) = started.map_err(|e| e.to_string()).and_then(|()| wait_until_running()) {
+    if let Err(error) = put_in_place() {
+        let layout = Layout::new(Path::new("/"));
         stop_services(&layout)?;
         let undone = layout.erase(Keep::Keep);
         let result =
@@ -285,15 +326,21 @@ fn stop_services(layout: &Layout) -> Result<(), String> {
         let _ = Command::new("/bin/launchctl").args(["bootout", &target]).output();
     };
     quiet(format!("system/{SERVICE}"));
-    // The installed copy may have been deleted by hand, so fall back to the one next to this program.
-    let beside = std::env::current_exe().map(|here| here.with_file_name("haltwardd")).unwrap_or_default();
-    if let Some(guard) = [layout.guard(), beside].into_iter().find(|guard| guard.exists()) {
-        let output = Command::new(guard).arg("restore-dns").output().map_err(|e| e.to_string())?;
-        if !output.status.success() {
-            let why = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("Nothing was removed, because your DNS settings are not back yet. {}", why.trim()));
+    // The installed copy may have been deleted by hand, or be a new version that does not work, so fall back to the
+    // one next to this program.
+    let here = std::env::current_exe().and_then(|here| here.canonicalize()).unwrap_or_default();
+    let beside = match parts(&here) {
+        Some(parts) => parts.join(GUARD_APP).join("Contents/MacOS/haltwardd"),
+        None => here.with_file_name("haltwardd"),
+    };
+    let mut result = Ok(());
+    for guard in [layout.guard(), beside].iter().filter(|guard| guard.exists()) {
+        result = run(&guard.to_string_lossy(), &["restore-dns"]);
+        if result.is_ok() {
+            break;
         }
     }
+    result.map_err(|why| format!("Nothing was removed, because your DNS settings are not back yet. {why}"))?;
     quiet(format!("system/{WATCHDOG}"));
     if let Some(person) = person() {
         quiet(format!("gui/{person}/{NOTIFIER}"));
@@ -341,24 +388,6 @@ fn run(program: &str, args: &[&str]) -> io::Result<()> {
 fn is_window(app: &Path) -> bool {
     fs::read(app.join("Contents/Info.plist"))
         .is_ok_and(|plist| plist.windows(WINDOW.len()).any(|part| part == WINDOW.as_bytes()))
-}
-
-/// Like `copy`, for a folder of files. An app with anything else inside is not one we built.
-fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
-    folder(to)?;
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
-        let (kind, to) = (entry.file_type()?, to.join(entry.file_name()));
-        if kind.is_dir() {
-            copy_folder(&entry.path(), &to)?;
-        } else if kind.is_file() {
-            let runs = entry.metadata()?.mode() & 0o100 != 0;
-            copy(&entry.path(), &to, if runs { 0o755 } else { 0o644 })?;
-        } else {
-            return Err(io::Error::other(format!("{} is not an ordinary file", entry.path().display())));
-        }
-    }
-    Ok(())
 }
 
 fn icon(app: &Path, image: &[u8]) -> io::Result<()> {

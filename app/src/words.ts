@@ -1,4 +1,4 @@
-import type { Guard, Happening, ScanResult, Status } from "./bridge";
+import type { Found, Guard, Happening, ScanResult, Status } from "./bridge";
 
 const HIDDEN = /[\p{Cc}\u200b-\u200f\u202a-\u202e\u2066-\u2069]/gu;
 
@@ -20,15 +20,23 @@ const count = (n: number, one: string) => `${n.toLocaleString("en")} ${one}${n =
 
 export type Mood = { gate: "shut" | "ajar" | "open"; title: string; text: string; fix?: "permission" | "guards" };
 
+/** Every line, also when nothing was found: a zero is good news worth reading. */
+export const foundLines = (found: Found): [string, number][] => [
+  ["Dangerous commands stopped", found.commands],
+  ["Dangerous websites blocked", found.websites],
+  ["Dangerous files locked away", found.files],
+  ["Things for you to check", found.to_check],
+];
+
 export type System = "mac" | "windows" | "linux";
 
 export const systemOf = (browser: string): System =>
   /Windows/.test(browser) ? "windows" : /Linux|X11/.test(browser) ? "linux" : "mac";
 
-/** Where the small gate is, in the words of each system. */
 /** What the system asks for before protection changes. */
 export const askedFor = () => (systemOf(navigator.userAgent) === "windows" ? "permission" : "password");
 
+/** Where the small gate is, in the words of each system. */
 export const GATE_PLACE: Record<System, string> = { mac: "menu bar", windows: "taskbar", linux: "top bar" };
 
 /** One honest sentence for the whole computer. */
@@ -38,7 +46,7 @@ export function mood(status: Status, history: Happening[]): Mood {
   if (needs) return { gate: "ajar", title: "Haltward needs your OK", text: needs.detail, fix: "permission" };
   const broken = guards.find((guard) => guard.state === "failed");
   if (broken) return { gate: "ajar", title: `${broken.name}: not working`, text: broken.detail };
-  const off = guards.filter((guard) => guard.state === "off");
+  const off = guards.filter((guard) => guard.state === "off" && guard.name !== "Updates");
   if (off.length) {
     const names = off.map((guard) => guard.name.toLowerCase());
     const list = new Intl.ListFormat("en").format(names);

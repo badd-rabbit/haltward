@@ -1,6 +1,6 @@
 # Architecture
 
-**Purpose:** how the parts work together. **Status:** engine, terminal app, Mac service and window exist, the rest is planned. **Related:** [structure](STRUCTURE.md), [threat model](THREAT-MODEL.md), [why Rust and Tauri](decisions/0001-rust-and-tauri.md)
+**Purpose:** how the parts work together. **Status:** everything here is built. **Related:** [structure](STRUCTURE.md), [threat model](THREAT-MODEL.md), [why Rust and Tauri](decisions/0001-rust-and-tauri.md)
 
 ```
  window + tray (normal user)      haltward CLI      shell add-on
@@ -28,6 +28,7 @@
 - Hold to confirm prevents accidents. It is not a security control.
 - The service knows who is asking from the socket itself, never from the message. People see only their own events and files.
 - The window never runs as admin and judges nothing. For a choice that weakens protection it asks the system for the password or permission and runs the installed `haltward` command with it. Every word is passed as an argument, so none can become a command.
+- The service replaces itself only with a newer version that was signed with the release key. See [updates](features/service.md).
 - A guard that does not answer is shown as not running, never as fine.
 - The terminal app runs as admin only for `--install`, `--uninstall`, `quarantine restore`, `guard` and `links`.
 - Installed programs are written as new files, never cloned, so they belong to the administrator. A service that runs as root must not be a file its user can change.

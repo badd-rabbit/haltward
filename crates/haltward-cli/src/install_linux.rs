@@ -4,7 +4,8 @@
 //! package manager, so removing it works like for any other app, also without this program.
 
 use super::{
-    Keep, ask_about_quarantine, copy, folder, is_root, offer_shell, remove, wait_until_running, with_password, write,
+    Keep, ask_about_quarantine, copy, copy_folder, folder, is_root, offer_shell, remove, wait_until_running,
+    with_password, write,
 };
 use crate::{service, shell};
 use std::fs::{self, DirBuilder};
@@ -145,6 +146,28 @@ pub fn stage(root: &Path, remove_again: Option<Keep>) -> Result<u8, String> {
     Ok(0)
 }
 
+fn install_package() -> Result<(), String> {
+    // Only root can write here, so nobody can swap the package before it is installed.
+    let work = PathBuf::from("/run/haltward-install");
+    remove(&work).and_then(|()| DirBuilder::new().mode(0o700).create(&work)).map_err(|e| e.to_string())?;
+    let file = work.join("haltward.deb");
+    let result = pack(&work, &file).and_then(|()| {
+        tool("/usr/bin/apt-get", |c| c.args(["install", "-y", "--reinstall", "--allow-downgrades"]).arg(&file))
+    });
+    let _ = remove(&work);
+    result
+}
+
+pub fn put_in_place() -> Result<(), String> {
+    install_package()?;
+    wait_until_running()
+}
+
+/// The programs lie side by side, as in a download, so its own installer can put it back.
+pub fn keep_copy(to: &Path) -> io::Result<()> {
+    copy_folder(&Path::new("/").join(HOME), to)
+}
+
 pub fn install() -> Result<u8, String> {
     if !["/usr/bin/apt-get", "/usr/bin/dpkg-deb", "/usr/bin/systemctl"].iter().all(|tool| Path::new(tool).exists()) {
         return Err(NO_PACKAGES.into());
@@ -160,16 +183,8 @@ pub fn install() -> Result<u8, String> {
     if std::env::current_exe().is_ok_and(|here| here.starts_with(Path::new("/").join(HOME))) {
         return Err("Haltward is already installed. To install another version, run that version.".into());
     }
-    // Only root can write here, so nobody can swap the package before it is installed.
-    let work = PathBuf::from("/run/haltward-install");
-    remove(&work).and_then(|()| DirBuilder::new().mode(0o700).create(&work)).map_err(|e| e.to_string())?;
-    let file = work.join("haltward.deb");
     println!("Installing. This can take a minute.");
-    let result = pack(&work, &file).and_then(|()| {
-        tool("/usr/bin/apt-get", |c| c.args(["install", "-y", "--reinstall", "--allow-downgrades"]).arg(&file))
-    });
-    let _ = remove(&work);
-    result.map_err(|why| format!("Haltward was not installed. {why}"))?;
+    install_package().map_err(|why| format!("Haltward was not installed. {why}"))?;
     if let Err(error) = wait_until_running() {
         let undone = tool("/usr/bin/apt-get", |c| c.args(["remove", "-y", "haltward"]));
         let result =

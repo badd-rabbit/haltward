@@ -9,10 +9,11 @@
 | `haltward --try [PATH] [--seconds N]` | Done |
 | `haltward scan PATH [--json]` | Done |
 | `haltward check-command [COMMAND]` | Done. Reads standard input when no command is given |
-| `haltward status` | Done. Exits with 2 when a guard needs attention |
+| `haltward status` | Done. Also counts what was found on this computer, zeros included: for you, or for everyone when an administrator asks. Exits with 2 when a guard needs attention |
+| `haltward update` | Done, untried on an installed copy. No password. See [service](service.md) |
 | `haltward history` | Done |
 | `haltward quarantine [restore NUMBER, delete NUMBER]` | Done. Restoring asks for a password |
-| `haltward guard commands, files, links on` or `off` | Done. Asks for a password |
+| `haltward guard commands, files, links, updates on` or `off` | Done. Asks for a password |
 | `haltward shell [on, off]` | Done. No password. Alone it shows the state, and exits with 1 when off. See [shell add-on](shell-addon.md) |
 | `haltward links on`, `off`, `allow SITE` | Done. Asks for a password |
 | `haltward --install`, `--uninstall [--quarantine keep, delete]` | Done. See [service](service.md) |

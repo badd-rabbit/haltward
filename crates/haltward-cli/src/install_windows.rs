@@ -123,8 +123,8 @@ pub fn wait(result: &Result<u8, String>) {
     let _ = io::stdin().lock().read_line(&mut String::new());
 }
 
-/// Copies the programs to `home`.
-fn lay_out(home: &Path) -> io::Result<()> {
+/// Copies the programs to `home`. The ones people see are either ended, or go on as they are until the next sign-in.
+fn lay_out(home: &Path, may_end: bool) -> io::Result<()> {
     let here = std::env::current_exe()?;
     let find = |name: &str| here.with_file_name(name);
     for needed in ["haltwardd.exe", NOTIFIER] {
@@ -134,7 +134,7 @@ fn lay_out(home: &Path) -> io::Result<()> {
     }
     folder(&home.join("shell"))?;
     for program in PROGRAMS {
-        make_room(&home.join(program), true)?;
+        make_room(&home.join(program), may_end || program == "haltwardd.exe")?;
         let from = if program == "haltward.exe" { here.clone() } else { find(program) };
         if from.is_file() {
             copy(&from, &home.join(program), 0)?;
@@ -193,11 +193,26 @@ fn make_room(program: &Path, may_end: bool) -> io::Result<()> {
 /// For tests: writes or removes the files under `root` without starting or registering anything.
 pub fn stage(root: &Path, remove_again: Option<Keep>) -> Result<u8, String> {
     match remove_again {
-        None => lay_out(root),
+        None => lay_out(root, true),
         Some(_) => remove(root),
     }
     .map_err(|e| e.to_string())?;
     Ok(0)
+}
+
+/// Nobody is asked and nothing disappears from the screen. Only Explorer could start the notifications again with
+/// the rights of the person, and from here it cannot be reached.
+pub fn put_in_place() -> Result<(), String> {
+    set_up(false)
+}
+
+/// The programs lie side by side, as in a download, so its own installer can put it back.
+pub fn keep_copy(to: &Path) -> io::Result<()> {
+    folder(to)?;
+    for file in fs::read_dir(home())?.flatten().filter(|file| file.path().is_file()) {
+        copy(&file.path(), &to.join(file.file_name()), 0)?;
+    }
+    Ok(())
 }
 
 pub fn install() -> Result<u8, String> {
@@ -205,7 +220,7 @@ pub fn install() -> Result<u8, String> {
         return Err("Haltward is already installed. To install another version, run that version.".into());
     }
     if is_root() {
-        set_up().inspect_err(|_| drop(take_down(Keep::Keep)))?;
+        set_up(true).inspect_err(|_| drop(take_down(Keep::Keep)))?;
         println!(
             "Haltward is installed and running.\nTo remove it, open Settings > Apps or use `haltward --uninstall`.\n"
         );
@@ -235,13 +250,13 @@ fn is_hidden() -> bool {
 
 const HIDDEN: &str = "HALTWARD_HIDDEN";
 
-fn set_up() -> Result<(), String> {
+fn set_up(may_end: bool) -> Result<(), String> {
     let failed = |what: &str| {
         let what = what.to_string();
         move |error: String| format!("Haltward was not installed. {what}: {error}")
     };
     halt_guard().map_err(failed("The guard that was here before did not stop"))?;
-    lay_out(&home()).map_err(|e| failed("Its files could not be written")(e.to_string()))?;
+    lay_out(&home(), may_end).map_err(|e| failed("Its files could not be written")(e.to_string()))?;
     register(HKEY_LOCAL_MACHINE).map_err(|e| failed("Windows did not accept it")(e.to_string()))?;
     change_path(|path| with_entry(path, &home().to_string_lossy()));
     greet();
@@ -321,8 +336,13 @@ fn halt_guard() -> Result<(), String> {
     let installed = home().join("haltwardd.exe");
     stop_service(GUARD).map_err(|e| format!("Its service did not stop: {}", describe(&e)))?;
     if installed.is_file() {
-        let restored = Command::new(&installed).arg("restore-dns").creation_flags(NO_WINDOW).status();
-        if !restored.is_ok_and(|status| status.success()) {
+        // The installed one can be a new version that does not work, so fall back to the one next to this program.
+        let beside = std::env::current_exe().unwrap_or_default().with_file_name("haltwardd.exe");
+        let restored = [installed, beside].iter().any(|guard| {
+            let done = Command::new(guard).arg("restore-dns").creation_flags(NO_WINDOW).status();
+            done.is_ok_and(|status| status.success())
+        });
+        if !restored {
             return Err("Your DNS settings are not back yet. Try again in a moment.".into());
         }
     }

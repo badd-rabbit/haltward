@@ -1,6 +1,6 @@
 # Structure
 
-**Purpose:** which folder owns what. **Status:** matches the code on 2026-12-29. **Related:** [architecture](ARCHITECTURE.md)
+**Purpose:** which folder owns what. **Status:** matches the code on 2026-12-30. **Related:** [architecture](ARCHITECTURE.md)
 
 | Path | Owns | State |
 |---|---|---|
@@ -10,15 +10,18 @@
 | `rules/yara` | Built-in file rules | Exists |
 | `scripts/check_docs.py` | Keeps these pages consistent | Exists |
 | `spikes` | Throwaway risk checks, never shipped | Exists |
-| `crates/haltwardd` | Background service. `service.rs` decides and acts, `files.rs` watches folders, `helper.rs` runs in each person's account, `helpers.rs` is the service's side of it, `handover.rs` passes open files between them, `links.rs` runs the DNS guard, `threats.rs` loads the threat list, `quarantine.rs`, `seen.rs` remembers files that passed, `history.rs`, `server.rs`, `messages.rs`. `door_unix.rs` and `door_windows.rs` let others talk to it and know who they are. `system_macos.rs`, `system_linux.rs` and `system_windows.rs` know the folders and who is at the screen. `quarantine_unix.rs` and `quarantine_windows.rs` move the files. The helper parts are macOS only, and `helpers_none.rs` stands in for them elsewhere. `bin_windows.rs` is how Windows starts it | Exists |
+| `crates/haltwardd` | Background service. `service.rs` decides and acts, `files.rs` watches folders, `helper.rs` runs in each person's account, `helpers.rs` is the service's side of it, `handover.rs` passes open files between them, `links.rs` runs the DNS guard, `threats.rs` loads the threat list, `updates.rs` finds and starts new versions, `quarantine.rs`, `seen.rs` remembers files that passed, `history.rs`, `server.rs`, `messages.rs`. `door_unix.rs` and `door_windows.rs` let others talk to it and know who they are. `system_macos.rs`, `system_linux.rs` and `system_windows.rs` know the folders and who is at the screen. `quarantine_unix.rs` and `quarantine_windows.rs` move the files. The helper parts are macOS only, and `helpers_none.rs` stands in for them elsewhere. `bin_windows.rs` is how Windows starts it | Exists |
 | `crates/haltward-ipc` | Messages between the service and everything else | Exists |
 | `crates/haltward-dns` | Local resolver, and taking over and restoring DNS settings | Exists |
-| `crates/haltward-pack` | Threat list format and signature. Its program builds the list | Exists |
+| `crates/haltward-pack` | Format and signature of the threat list and of releases (`release.rs`). Its program makes both | Exists |
 | `rules/threat-pack.pub`, `threat-pack.url` | Public key and home of the threat list | Exists |
 | `app/src` | The window: `ui` has the design system, `screens` the pages, `bridge.ts` everything it can ask for, `demo-bridge.ts` pretend data | Exists |
 | `app/src-tauri` | Go-between with its own Cargo workspace: `ask.rs` guard messages, `admin.rs` password question, `scan.rs`, `terminal.rs` shell add-on, `tray.rs`, `choices.rs` | Exists |
 | `scripts/make-icons.swift` | Draws the app and menu bar icons | Exists |
 | `shell` | Shell add-ons for zsh, bash, fish and PowerShell. They are built into `haltward` and copied out when installing | Exists |
-| `scripts/haltward.sh`, `scripts/haltward.ps1` | Download scripts | Phase 8 |
+| `site` | The download page, with `haltward.sh` and `haltward.ps1`, which download, check and run Haltward | Exists |
+| `scripts/release` | `macos.sh`, `windows.sh` and `linux.sh` make the files, `try.sh` installs, updates and removes them for real on GitHub, `sign.sh` signs them | Exists |
+| `.github/workflows` | `ci.yml` checks every change, `threat-pack.yml` rebuilds the threat list, `release.yml` publishes a version, `pages.yml` publishes the page | Exists |
+| `rules/release.pub`, `release.url`, `macos.crt` | Public halves of the signing keys, and where new versions are | Exists |
 
 The engine never kills, moves or changes anything. That keeps it easy to test and safe to reuse.

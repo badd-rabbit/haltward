@@ -28,6 +28,35 @@ pub enum Keep {
     Delete,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Step {
+    /// This is a new version. If it does not work, the one before comes back.
+    New,
+    /// This is the version before.
+    Back,
+}
+
+/// Replaces the installed version with this one. The guard starts this, so there is nobody to ask, and settings,
+/// history and quarantine stay whatever happens.
+pub fn update(step: Step) -> Result<u8, String> {
+    if !is_root() {
+        return Err("The guard does this by itself. Use `haltward update`.".into());
+    }
+    if step == Step::Back {
+        return put_in_place().map(|()| 0);
+    }
+    let before = haltwardd::Config::installed().data.join("updates/before");
+    remove(&before)
+        .and_then(|()| keep_copy(&before))
+        .map_err(|e| format!("Nothing was changed, because the version before could not be kept: {e}"))?;
+    let Err(error) = put_in_place() else { return Ok(0) };
+    let back = Command::new(before.join(PROGRAM)).args(["--install", "--update", "back"]).status();
+    let result = if back.is_ok_and(|status| status.success()) { "is back" } else { "could not be put back" };
+    Err(format!("The new version did not work, and the one before {result}: {error}"))
+}
+
+const PROGRAM: &str = if cfg!(windows) { "haltward.exe" } else { "haltward" };
+
 /// Asked as the person, not as root, because it changes their own profile.
 pub fn offer_shell(cli: &Path) {
     if !io::stdin().is_terminal() || shell::is_on() {
@@ -110,6 +139,25 @@ pub fn folder(path: &Path) -> io::Result<()> {
 pub fn copy(from: &Path, to: &Path, mode: u32) -> io::Result<()> {
     io::copy(&mut fs::File::open(from)?, &mut fs::File::create_new(to)?)?;
     allow(to, mode)
+}
+
+/// Like `copy`, for a folder of files. Anything else inside is not something we built.
+#[cfg(unix)]
+pub fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
+    folder(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let (kind, to) = (entry.file_type()?, to.join(entry.file_name()));
+        if kind.is_dir() {
+            copy_folder(&entry.path(), &to)?;
+        } else if kind.is_file() {
+            let runs = std::os::unix::fs::MetadataExt::mode(&entry.metadata()?) & 0o100 != 0;
+            copy(&entry.path(), &to, if runs { 0o755 } else { 0o644 })?;
+        } else {
+            return Err(io::Error::other(format!("{} is not an ordinary file", entry.path().display())));
+        }
+    }
+    Ok(())
 }
 
 pub fn write(path: &Path, text: impl AsRef<[u8]>, mode: u32) -> io::Result<()> {

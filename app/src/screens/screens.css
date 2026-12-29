@@ -21,6 +21,13 @@
 .guard-line strong, .row-title { font-weight: 600; }
 .guard-line span { color: var(--muted); }
 
+.found { margin: 0 0 28px; }
+.found h2 { font-size: 18px; margin-bottom: 6px; }
+.found dl { margin: 0; }
+.found dl > div { display: grid; grid-template-columns: 1fr auto; gap: 16px; padding: 7px 0; max-width: 360px; }
+.found dt { color: var(--muted); }
+.found dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+
 .bones { display: grid; align-content: space-around; }
 
 .results { margin: 0 0 32px; }

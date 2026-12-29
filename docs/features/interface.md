@@ -6,11 +6,11 @@
 
 | Part | What it does |
 |---|---|
-| Home | Says in one sentence whether the computer is guarded, and scans Downloads, a folder or files |
+| Home | Says in one sentence whether the computer is guarded, and scans Downloads, a folder or files. Lists how many commands, websites, files and things to check were found on this computer, zeros included |
 | Activity | What Haltward found and did, with filters. A blocked website can be trusted from here |
 | Quarantine | Delete or restore locked-away files by holding a button |
-| Guards | A switch for commands, files, links and the [terminal check](shell-addon.md). Looks for a newer threat list |
-| Settings | Look, menu bar icon, uninstaller |
+| Guards | A switch for commands, files, links and the [terminal check](shell-addon.md), and one for updates. That one being off does not count as unguarded. Looks for a newer threat list |
+| Settings | Look, menu bar icon, an update button, uninstaller |
 | First run | Explains Haltward, installs the guard, helps with the macOS questions, offers the terminal check |
 | Menu bar | A small gate: shut when everything is guarded, lifted when something is off or needs attention. Closing it does not stop the guard |
 

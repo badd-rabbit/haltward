@@ -34,6 +34,7 @@ mod system;
 #[path = "system_windows.rs"]
 mod system;
 mod threats;
+mod updates;
 
 #[cfg(target_os = "macos")]
 pub use helper::help;
@@ -41,6 +42,7 @@ pub use links::Links;
 pub use service::{Config, Stop, run};
 pub use system::me;
 pub use threats::{Source, engine_with};
+pub use updates::Channel;
 
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
