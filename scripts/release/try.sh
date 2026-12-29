@@ -122,7 +122,7 @@ $admin "$installed" guard files on
 
 step "A new version that does not work"
 unpack "$work/broken"
-if [ "$system" = windows-x64 ]; then replace_guard /c/Windows/System32/where.exe "$work/broken"; else replace_guard "$(command -v false)" "$work/broken"; fi
+if [ "$system" = windows-x64 ]; then replace_guard /c/Windows/System32/where.exe "$work/broken"; else replace_guard "$(type -P false)" "$work/broken"; fi
 if said=$($admin "$work/broken/haltward$exe" --install --update new 2>&1); then fail "a broken guard was accepted"; fi
 echo "$said"
 grep -q "the one before is back" <<<"$said" || fail "the version before did not come back"

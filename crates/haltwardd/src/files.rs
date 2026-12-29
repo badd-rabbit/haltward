@@ -366,6 +366,10 @@ mod tests {
             fs::write(root.join(format!("old{number}")), "x").unwrap();
         }
         let mut folders = Folders::new(vec![root.clone()], None).unwrap();
+        // macOS can still report the files written just before. Those would count as new ones.
+        folders.look_at_folders();
+        std::thread::sleep(Duration::from_secs(1));
+        while folders.changes.try_recv().is_ok() {}
         let slow = Duration::from_millis(50);
         // Without rest this would be about 40 files.
         let checked = found(&mut folders, Duration::from_secs(2), slow).len();
