@@ -423,11 +423,11 @@ fn bad_websites_are_blocked_and_a_crash_never_leaves_anyone_offline() {
     assert_eq!(look_up(listen, "good.test"), Some(0));
 
     let events = service.events();
-    assert_eq!(look_up(listen, "blocked.haltward.invalid"), Some(3));
+    assert_eq!(look_up(listen, "blocked.haltward.test"), Some(3));
     let event = next(&events);
     assert_eq!(
         (event.title.as_str(), event.subject.as_str()),
-        ("We blocked a dangerous website", "blocked.haltward.invalid")
+        ("We blocked a dangerous website", "blocked.haltward.test")
     );
     assert!(matches!(service.ask(&Request::AllowSite { site: "shop.test".into() }), Response::Done(_)));
     assert!(matches!(service.ask(&Request::AllowSite { site: "com".into() }), Response::Error(_)));

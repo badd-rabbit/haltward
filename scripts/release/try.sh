@@ -86,7 +86,7 @@ replace_guard() {
 gone() { [ ! -e "$guard" ]; }
 
 step "Prepare a guard that looks for updates on this computer"
-head -c 32 /dev/zero | tr '\0' '\005' | od -An -tx1 | tr -d ' \n' > "$work/test.key"
+printf '05%.0s' $(seq 32) > "$work/test.key"
 HALTWARD_TEST_KEY=6e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf1 \
   cargo build --release --locked -p haltwardd -p haltward-pack
 unpack "$work/old"
@@ -96,7 +96,7 @@ step "Install"
 $admin "$work/old/haltward$exe" --install
 wait_for "it is on" is_on on
 wait_for "ordinary websites open" look example.com
-if look blocked.haltward.invalid; then fail "the practice website was not blocked"; fi
+if look blocked.haltward.test; then fail "the practice website was not blocked"; fi
 says "Dangerous websites blocked: [1-9]" || fail "the blocked website was not counted"
 
 step "Update, the way the guard does it by itself"

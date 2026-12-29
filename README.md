@@ -78,7 +78,7 @@ haltward status
 You can also try a made-up website that Haltward always blocks. The command should fail, and you should get a notification:
 
 ```bash
-ping -c 1 blocked.haltward.invalid
+ping -c 1 blocked.haltward.test
 ```
 
 **9. If you use the terminal, turn on the command check.** The installer offers this too. Haltward then looks at each command when you press Enter, before it runs, and stops the dangerous ones. It works in zsh, bash and fish, in every terminal window you open from then on.
@@ -133,7 +133,7 @@ Without the `app` part you get everything except the window.
 
 ```powershell
 haltward status
-Resolve-DnsName blocked.haltward.invalid
+Resolve-DnsName blocked.haltward.test
 ```
 
 If you use PowerShell a lot, `haltward shell on` also checks each command before it runs. The older `cmd` window can't do that.
@@ -186,7 +186,7 @@ cargo build --release --workspace
 
 ```bash
 haltward status
-ping -c 1 blocked.haltward.invalid
+ping -c 1 blocked.haltward.test
 ```
 
 If you use the terminal a lot, `haltward shell on` also checks each command before it runs.

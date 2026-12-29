@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 const LOOK_EVERY: Duration = Duration::from_secs(5);
 const STEP_ASIDE: Duration = Duration::from_secs(60);
 /// Always blocked, so anyone can see the guard work without visiting a bad website.
-const PRACTICE_SITE: &str = "blocked.haltward.invalid";
+/// Not `.invalid`: Linux answers those names by itself, so the guard would never see them.
+const PRACTICE_SITE: &str = "blocked.haltward.test";
 
 /// Where the DNS settings live: the real computer, or a file in tests.
 #[derive(Clone)]

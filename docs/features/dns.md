@@ -43,6 +43,6 @@ Rules set by an organisation make Windows ignore ours, so website checking is th
 | New network | The old one is restored and the new one is used |
 | Firefox | Told to use the system's DNS, unless its owner chose otherwise |
 
-`blocked.haltward.invalid` is always blocked, for trying it out. Only blocked websites are written to history.
+`blocked.haltward.test` is always blocked, for trying it out. It ends in `.test` because systemd-resolved answers `.invalid` names itself, without asking Haltward. Only blocked websites are written to history.
 
 **Limits:** browsers with their own encrypted DNS, iCloud Private Relay and DNS profiles skip Haltward. Not tried yet: public Wi-Fi sign-in pages, IPv6-only networks, and company networks with their own search names.
