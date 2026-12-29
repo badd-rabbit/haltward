@@ -1,32 +1,13 @@
 //! Every sentence people read: what happened, what we did, what they can do.
 
+pub use crate::safe::safe;
 use haltward_engine::{Report, Verdict, redact};
 use serde_json::{Value, json};
 use std::path::Path;
 
-#[cfg(not(target_os = "macos"))]
-pub const NOT_YET: &str = "Installing is not ready on this system yet. For now, use `haltward --try` to preview Haltward.\nNothing on this computer was changed.";
-
-#[cfg(not(target_os = "macos"))]
-pub const STATUS: &str = "Haltward is not protecting this computer yet.\nThe background guard is still being built. You can use `haltward scan`, `haltward check-command` and `haltward --try`.";
-
 pub const PREVIEW_INTRO: &str = "Haltward preview\n\nIt only watches and reports. It will not stop, move or change anything, and it leaves nothing behind.\nIt does not check links, and very quick programs can be missed.";
 
 pub const KEPT_PRIVATE: &str = "\nmacOS has not allowed your terminal app to look in some of these places. To allow it:\n  1. Open System Settings > Privacy & Security > Files and Folders.\n  2. Find the app you typed this in, for example Terminal, and turn the folder on.\n  3. Scan again.";
-
-const LONGEST: usize = 300;
-
-/// Removes control characters, so a hostile file name cannot rewrite the screen.
-pub fn safe(text: &str) -> String {
-    let hidden = |c: &char| {
-        c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-    };
-    let mut out: String = text.chars().take(LONGEST).map(|c| if hidden(&c) { '·' } else { c }).collect();
-    if text.chars().nth(LONGEST).is_some() {
-        out.push('…');
-    }
-    out
-}
 
 fn reasons(report: &Report) -> String {
     report.findings.iter().map(|f| format!("  {}", safe(&f.summary))).collect::<Vec<_>>().join("\n")

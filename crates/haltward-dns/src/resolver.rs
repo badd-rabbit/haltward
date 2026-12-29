@@ -162,6 +162,8 @@ fn serve_udp(socket: &UdpSocket, shared: &Shared) {
                     let _ = socket.send_to(&answer, client);
                 }
             }
+            // Windows reports here that an earlier asker has gone. That says nothing about the next one.
+            Err(error) if error.kind() == io::ErrorKind::ConnectionReset => {}
             Err(_) => std::thread::sleep(Duration::from_millis(50)),
         }
     }

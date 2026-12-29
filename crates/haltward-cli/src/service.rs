@@ -3,6 +3,7 @@
 use crate::messages::safe;
 use haltward_ipc::{Client, ClientError, Event, GuardState, Outcome, Request, Response, SOCKET};
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -12,8 +13,8 @@ pub fn socket() -> PathBuf {
 }
 
 pub fn installed_engine() -> Option<haltward_engine::Engine> {
-    let list = "/Library/Application Support/Haltward/Haltward Guard.app/Contents/Resources/threats.pack";
-    let pack = haltward_pack::open(&std::fs::read(list).ok()?, &haltwardd::Source::installed().key).ok()?;
+    let pack =
+        haltward_pack::open(&std::fs::read(crate::install::list()).ok()?, &haltwardd::Source::installed().key).ok()?;
     haltwardd::engine_with(&pack).ok()
 }
 
@@ -94,9 +95,10 @@ pub fn act(request: &Request) -> Result<u8, String> {
     Ok(0)
 }
 
-/// Shows a notification for each event, and checks this person's private folders for the guard. launchd keeps
-/// this running while someone is signed in.
+/// Shows a notification for each event. On macOS it also checks this person's private folders for the guard. The
+/// system keeps this running while someone is signed in.
 pub fn notify(print: bool) -> Result<u8, String> {
+    #[cfg(target_os = "macos")]
     if !print && let Some(home) = std::env::home_dir() {
         std::thread::spawn(move || {
             loop {
@@ -123,6 +125,23 @@ pub fn notify(print: bool) -> Result<u8, String> {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn show(event: &Event) {
+    // Many desktops read tags in the text, and it can hold the name of a file or website.
+    let plain = |text: &str| safe(text).replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let _ = Command::new("/usr/bin/notify-send")
+        .args(["--app-name=Haltward", "--icon=org.haltward.window", "--"])
+        .arg(safe(&event.title))
+        .arg(plain(&event.body))
+        .status();
+}
+
+#[cfg(windows)]
+fn show(event: &Event) {
+    crate::toast::show(event);
+}
+
+#[cfg(target_os = "macos")]
 fn show(event: &Event) {
     // The words travel as arguments, never as script, so they cannot run anything.
     let script = ["on run argv", "display notification (item 2 of argv) with title (item 1 of argv)", "end run"];

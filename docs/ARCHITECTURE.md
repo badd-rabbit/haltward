@@ -27,7 +27,7 @@
 - Turning protection off, uninstalling, restoring a file and allowing a website need the system's admin prompt.
 - Hold to confirm prevents accidents. It is not a security control.
 - The service knows who is asking from the socket itself, never from the message. People see only their own events and files.
-- The window never runs as admin and judges nothing. For a choice that weakens protection it asks macOS for the password and runs the installed `haltward` command with it. Every word is passed as an argument, so none can become a command.
+- The window never runs as admin and judges nothing. For a choice that weakens protection it asks the system for the password or permission and runs the installed `haltward` command with it. Every word is passed as an argument, so none can become a command.
 - A guard that does not answer is shown as not running, never as fine.
 - The terminal app runs as admin only for `--install`, `--uninstall`, `quarantine restore`, `guard` and `links`.
 - Installed programs are written as new files, never cloned, so they belong to the administrator. A service that runs as root must not be a file its user can change.

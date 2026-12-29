@@ -40,4 +40,40 @@ The drawn SVG shape, shadow and focus ring render correctly in the macOS webview
 
 zsh, bash 3.2, bash 5.3.20 and fish 4.10.0 all stop typed and pasted commands, and the next command still runs. One bash hook serves both versions.
 
-PowerShell is not tested. Its hook is written and will be tested with Windows in phase 7. `python3 spikes/shell-hook/check.py` tests every shell it finds.
+The PowerShell hook was typed into Windows PowerShell 5.1 on a laptop on 2026-12-29. It stopped a pretend attack and let ordinary lines through, taking 70 to 90 ms with an unoptimised build. `python3 spikes/shell-hook/check.py` tests every shell it finds.
+
+## (f) Watching programs on Windows: use the system's event feed
+
+Measured 2026-12-28 on one Windows 11 laptop with 271 programs running, optimised builds, as administrator.
+
+| Method | Seen, whole life about 33 ms | 55 ms | 85 ms | CPU when idle, one core |
+|---|---|---|---|---|
+| List programs every 10 ms | 35% | 100% | 100% | 53% |
+| List programs every 25 ms | 25% | 72% | 100% | 35% |
+
+| Kernel process events (ETW, `ferrisetw`) | Seen | Middle delay | Slowest | CPU when idle |
+|---|---|---|---|---|
+| Handed over every second, the default | 90 of 90 | 932 ms | 2198 ms | not measured |
+| Every 100 ms | 90 of 90 | 96 ms | 515 ms | not measured |
+| Every 20 ms | 90 of 90 | 24 ms | 433 ms | 1.56% |
+| Every 5 ms | 90 of 90 | 10 ms | 431 ms | 1.56% |
+
+Every event had the full command. The delay counts from before the program was started.
+
+**Decision:** kernel process events, handed over every 20 ms. Listing costs far too much. `ferrisetw` needs no unsafe code from us. It reads the hand-over time in seconds, so the millisecond mode of Windows (`0x10`) must be switched on with it. Not tested: other tools using many trace sessions, and why a few events took over 400 ms.
+
+## (g) Watching programs on Linux: follow the system's counter
+
+Measured 2026-12-28 on one Ubuntu 26.04 computer with 570 programs running. Docker starts about 40 programs and threads there every second. Optimised builds, no admin rights.
+
+| Method | Seen, whole life about 21 ms | 51 ms | CPU, one core |
+|---|---|---|---|
+| List `/proc` every 25 ms | 80% | 100% | 8.7% |
+| Follow the counter every 10 ms, read arguments through `sysinfo` | 100% | 100% | 7.8% |
+| The same, reading `/proc/PID/cmdline` directly | 100% | 100% | 4.3% |
+| The same, and reading less often after a program's first 50 ms | 100% | 100% | 1.2% (whole service) |
+| The same, every 15 ms | not measured again | not measured again | 0.9% (whole service) |
+
+The service used 13 MB of memory. Programs that lived under 1 ms were almost never seen, as on macOS.
+
+**Decision:** Linux gives out program numbers in order and shows the newest in `/proc/loadavg`. Reading that and looking only at new numbers is cheap and needs no special rights. A full list every 2 seconds catches numbers given out of order. Kernel events over netlink would also report the shortest programs, but only after they started, when their command can no longer be read.

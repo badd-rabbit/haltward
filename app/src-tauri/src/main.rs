@@ -17,11 +17,69 @@ fn test_socket() -> Option<PathBuf> {
     std::env::var_os("HALTWARD_SOCKET").map(PathBuf::from)
 }
 
+/// Runs a command of Haltward. On Windows it would otherwise open a terminal window for a moment.
+fn quiet(command: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[cfg(windows)]
+    {
+        const NO_WINDOW: u32 = 0x0800_0000;
+        let mut command = Command::new(command);
+        std::os::windows::process::CommandExt::creation_flags(&mut command, NO_WINDOW);
+        command
+    }
+    #[cfg(not(windows))]
+    Command::new(command)
+}
+
+/// Only macOS has a setting that keeps Haltward out of a folder.
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+fn open_privacy_settings() -> Result<(), ask::Fault> {
+    Err(ask::Fault::failed("There is no such setting on this system."))
+}
+
+#[cfg(target_os = "macos")]
 #[tauri::command]
 fn open_privacy_settings() -> Result<(), ask::Fault> {
     open("x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")
 }
 
+/// Asks first, removes the package, and closes this window, because its program is gone.
+#[cfg(target_os = "linux")]
+#[tauri::command(async)]
+fn open_uninstaller(app: AppHandle) -> Result<(), ask::Fault> {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+    let sure = app
+        .dialog()
+        .message("Your computer will no longer be watched. Quarantined files are kept.")
+        .title("Remove Haltward?")
+        .buttons(MessageDialogButtons::OkCancelCustom("Remove".into(), "Cancel".into()))
+        .blocking_show();
+    if !sure {
+        return Ok(());
+    }
+    match admin::admin(admin::Action::Uninstall) {
+        Ok(_) => {
+            app.dialog().message("Haltward was removed.").title("Haltward").blocking_show();
+            app.exit(0);
+            Ok(())
+        }
+        Err(fault) if fault.kind == ask::Kind::Cancelled => Ok(()),
+        Err(fault) => Err(fault),
+    }
+}
+
+/// The same as in the list of installed apps: a small window that asks and tells. It closes this one on the way.
+#[cfg(windows)]
+#[tauri::command]
+fn open_uninstaller() -> Result<(), ask::Fault> {
+    use std::os::windows::process::CommandExt;
+    const OWN_WINDOW: u32 = 0x10;
+    let command = admin::command(false).ok_or_else(|| ask::Fault::failed("Haltward is not installed."))?;
+    let started = Command::new(command).args(["--uninstall", "--wait"]).creation_flags(OWN_WINDOW).spawn();
+    started.map(drop).map_err(|error| ask::Fault::failed(error.to_string()))
+}
+
+#[cfg(target_os = "macos")]
 #[tauri::command]
 fn open_uninstaller() -> Result<(), ask::Fault> {
     let app = "/Applications/Uninstall Haltward.app";
@@ -31,6 +89,7 @@ fn open_uninstaller() -> Result<(), ask::Fault> {
     open(app)
 }
 
+#[cfg(target_os = "macos")]
 fn open(what: &str) -> Result<(), ask::Fault> {
     let opened = Command::new("/usr/bin/open").arg(what).status();
     if opened.is_ok_and(|status| status.success()) {
@@ -71,6 +130,10 @@ fn only_copy(app: &AppHandle) -> Option<std::fs::File> {
     file.try_lock().ok().map(|()| file)
 }
 
+fn has_icon(app: &AppHandle) -> bool {
+    app.try_state::<Option<std::fs::File>>().is_some_and(|lock| lock.is_some())
+}
+
 fn main() {
     let hidden = std::env::args().any(|arg| arg == "--hidden");
     let app = tauri::Builder::default()
@@ -97,8 +160,9 @@ fn main() {
                 handle.exit(0);
                 return Ok(());
             }
+            // Opened while another copy shows the icon: only show the window, and end with it.
+            tray::add(handle, choices.menu_bar && lock.is_some())?;
             app.manage(lock);
-            tray::add(handle, choices.menu_bar)?;
             ask::watch(handle.clone());
             if hidden {
                 #[cfg(target_os = "macos")]
@@ -117,7 +181,9 @@ fn main() {
             let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
         }
         // Closing the window leaves the menu bar icon, unless the person does not want one.
-        RunEvent::ExitRequested { api, code: None, .. } if choices::load(app).menu_bar => api.prevent_exit(),
+        RunEvent::ExitRequested { api, code: None, .. } if choices::load(app).menu_bar && has_icon(app) => {
+            api.prevent_exit();
+        }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show_window(app),
         _ => {}

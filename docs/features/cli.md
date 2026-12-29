@@ -1,6 +1,6 @@
 # Terminal app
 
-**Purpose:** use Haltward without the window. **Status:** done on macOS. **Related:** [status](../STATUS.md), [files](files.md), [commands](commands.md)
+**Purpose:** use Haltward without the window. **Status:** done on macOS, Linux and Windows. **Related:** [status](../STATUS.md), [files](files.md), [commands](commands.md)
 
 **Code:** `crates/haltward-cli/src`. **Tests:** `crates/haltward-cli/tests/cli.rs`, `shell.py`
 
@@ -15,7 +15,10 @@
 | `haltward guard commands, files, links on` or `off` | Done. Asks for a password |
 | `haltward shell [on, off]` | Done. No password. Alone it shows the state, and exits with 1 when off. See [shell add-on](shell-addon.md) |
 | `haltward links on`, `off`, `allow SITE` | Done. Asks for a password |
-| `haltward --install`, `--uninstall [--quarantine keep, delete]` | Done, run on one Mac. See [service](service.md). Other systems say it is not ready and exit with 2 |
+| `haltward --install`, `--uninstall [--quarantine keep, delete]` | Done. See [service](service.md) |
+| `haltward --package FILE` | Linux only: writes the `.deb` without installing it |
+
+On Windows, everything above that asks for a password asks for permission instead. The command then runs a hidden copy of itself as administrator and repeats what it said. Saying no exits with 126 and changes nothing.
 
 Scans use the threat list of the installed Haltward, or only the built-in checks without it.
 

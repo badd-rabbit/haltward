@@ -10,13 +10,13 @@ It's free, it's open source, and there's no account. It doesn't send your files,
 
 This is an early version, so here's where it honestly stands.
 
-The background guard works on **Mac only** for now. On **Windows and Linux** you can build Haltward and check files and commands by hand, but nothing watches your computer for you yet, and I haven't tried it on a real machine of either kind.
+The background guard works on **Mac**, on **Linux** (Ubuntu and Debian) and on **Windows**. The Mac one has had the most use. The Linux one is new, and the Windows one is brand new and has hardly been used outside of tests.
 
 It also isn't a replacement for your antivirus. Keep that switched on.
 
 [What works and where it was tested](docs/STATUS.md) is kept up to date.
 
-## What it does on a Mac
+## What it does
 
 - **Commands.** It notices programs as they start and stops the ones that follow a known attack pattern, like downloading something hidden and running it straight away.
 - **Files.** It checks new files in places like Downloads and Desktop. Exact copies of known malware get locked away, and you can get them back if it was a mistake.
@@ -91,15 +91,16 @@ The notification shows up under the name "Script Editor" for now. That's normal.
 
 ## Install on Windows
 
-You get the manual checks here, not the background guard.
+This was built on Windows 11. You need about 6 GB of free space.
 
 **1.** Install the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) and pick "Desktop development with C++".
 
-**2.** Install Git and Rust from PowerShell, then open a new window:
+**2.** Install Git, Rust and Node from PowerShell, then open a new window:
 
 ```powershell
 winget install Git.Git
 winget install Rustlang.Rustup
+winget install OpenJS.NodeJS.LTS
 ```
 
 **3.** Download and build Haltward:
@@ -107,29 +108,44 @@ winget install Rustlang.Rustup
 ```powershell
 git clone https://github.com/badd-rabbit/haltward.git
 cd haltward
-cargo install --locked --path crates/haltward-cli
+cargo build --release --workspace
+cd app
+npm.cmd ci
+npm.cmd run tauri build -- --no-bundle
+cd ..
 ```
 
-**4.** Try it:
+Without the `app` part you get everything except the window.
+
+**4.** See what it would do, without changing anything:
 
 ```powershell
-haltward scan $HOME\Downloads
+.\target\release\haltward --try
 ```
+
+**5.** Install it. Windows asks for your permission:
+
+```powershell
+.\target\release\haltward --install
+```
+
+**6.** Open a new window and check that it's working. The second line should say that the name does not exist, because Haltward always blocks that made-up website:
+
+```powershell
+haltward status
+Resolve-DnsName blocked.haltward.invalid
+```
+
+If you use PowerShell a lot, `haltward shell on` also checks each command before it runs. The older `cmd` window can't do that.
 
 ## Install on Linux
 
-Same as Windows: manual checks only.
+The guard needs Ubuntu, Debian or something based on them. On other kinds of Linux you get the manual checks: do steps 1 to 3, then run `cargo install --locked --path crates/haltward-cli`. You need about 6 GB of free space.
 
-**1.** Install a C compiler, Git and curl. On Ubuntu or Debian:
-
-```bash
-sudo apt install build-essential git curl
-```
-
-On Fedora:
+**1.** Install what the build needs:
 
 ```bash
-sudo dnf install gcc git curl
+sudo apt install build-essential git curl libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
 ```
 
 **2.** Install Rust, then open a new terminal:
@@ -138,21 +154,42 @@ sudo dnf install gcc git curl
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```
 
-**3.** Download and build Haltward:
+You also need Node 22 or newer for the window. Get it from [nodejs.org](https://nodejs.org/en/download).
+
+**3.** Download Haltward:
 
 ```bash
 git clone https://github.com/badd-rabbit/haltward.git
 cd haltward
-cargo install --locked --path crates/haltward-cli
 ```
 
-**4.** Try it:
+**4.** Build it. Without the last line you get everything except the window:
 
 ```bash
-haltward scan ~/Downloads
+cargo build --release --workspace
+(cd app && npm ci && npm run tauri build -- --no-bundle)
 ```
 
-The manual scan uses the built-in checks only, so on Windows and Linux it won't recognise much real malware yet. The command check is the more useful half.
+**5.** See what it would do, without changing anything:
+
+```bash
+./target/release/haltward --try
+```
+
+**6.** Install it. This makes a normal package and hands it to `apt`, so it asks for your password:
+
+```bash
+./target/release/haltward --install
+```
+
+**7.** Check that it's working. The `ping` should fail, because Haltward always blocks that made-up website:
+
+```bash
+haltward status
+ping -c 1 blocked.haltward.invalid
+```
+
+If you use the terminal a lot, `haltward shell on` also checks each command before it runs.
 
 ## Everyday use
 
@@ -164,7 +201,7 @@ These work everywhere:
 | `haltward check-command "COMMAND"` | Ask about a command before you run it. It won't be run |
 | `haltward --try` | Watch in preview mode, changing nothing |
 
-These need the Mac guard:
+These need the background guard:
 
 | Type this | To |
 |---|---|
@@ -175,7 +212,7 @@ These need the Mac guard:
 | `haltward shell on` | Check commands before they run. `off` stops that |
 | `haltward guard links off` | Pause link checking. `on` brings it back. Also works for `files` and `commands` |
 
-The window does all of this too, apart from checking a command. Anything that lowers the background guard asks for your password.
+The window does all of this too, apart from checking a command. Anything that lowers the background guard asks for your password, or on Windows for your permission.
 
 ## Updating and removing
 
@@ -185,15 +222,15 @@ To update on a Mac, run this in the `haltward` folder:
 git pull && cargo build --release --workspace && (cd app && npm ci && npm run tauri build) && ./target/release/haltward --install
 ```
 
-macOS may ask you to click Allow again afterwards. On Windows and Linux, run `git pull` and repeat the `cargo install` line.
+macOS may ask you to click Allow again afterwards. On Linux the same line works with `-- --no-bundle` added after `tauri build`. On Windows, run `git pull`, then repeat step 3 from `cargo build` and step 5.
 
-To remove it from a Mac, open "Uninstall Haltward" in Applications, or run `haltward --uninstall`. Your internet settings go back to how they were. On Windows and Linux, run `cargo uninstall haltward-cli`.
+To remove it from a Mac, open "Uninstall Haltward" in Applications. On Linux, use your software app or `sudo apt remove haltward`. On Windows, open Settings > Apps. `haltward --uninstall` works everywhere too. Your internet settings go back to how they were.
 
 ## If something goes wrong
 
 **A website won't open.** Run `haltward history` to see if Haltward blocked it. If you're sure it's safe, run `haltward links allow` followed by the website name.
 
-**Nothing opens at all.** Run `haltward links off`. If that doesn't help, open System Settings > Network, choose your connection, then Details > DNS, and remove `127.0.0.1` if it's there.
+**Nothing opens at all.** Run `haltward links off`. If that doesn't help, restart the computer on Linux or Windows. On a Mac, open System Settings > Network, choose your connection, then Details > DNS, and remove `127.0.0.1` if it's there.
 
 **It won't let me run a command I trust.** Run `haltward shell off`, open a new terminal window, and run it there. The background guard may still stop it.
 

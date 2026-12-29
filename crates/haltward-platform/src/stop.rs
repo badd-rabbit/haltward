@@ -8,13 +8,11 @@ pub enum StopError {
     Protected,
     #[error("the system did not allow it")]
     NotAllowed,
-    #[error("stopping programs is not available on this system yet")]
-    Unsupported,
 }
 
 /// Stops the program that has this number *and* start time, with its children.
 /// Returns the numbers of the programs that were ended.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub fn stop(pid: u32, start_time: u64) -> Result<Vec<u32>, StopError> {
     use crate::process::{list_all, read_facts};
     use rustix::process::Signal;
@@ -62,12 +60,7 @@ pub fn stop(pid: u32, start_time: u64) -> Result<Vec<u32>, StopError> {
     if ended.is_empty() { Err(StopError::NotAllowed) } else { Ok(ended) }
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn stop(_: u32, _: u64) -> Result<Vec<u32>, StopError> {
-    Err(StopError::Unsupported)
-}
-
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn signal(pid: u32, signal: rustix::process::Signal) -> Result<(), StopError> {
     use rustix::io::Errno;
     let pid = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw).ok_or(StopError::Gone)?;
@@ -78,10 +71,8 @@ fn signal(pid: u32, signal: rustix::process::Signal) -> Result<(), StopError> {
 }
 
 /// System programs, Haltward itself, and whatever started Haltward.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn is_protected(pid: u32) -> bool {
-    // Tools an attack can borrow, such as sh, curl and osascript, live in /bin and /usr/bin and are not listed.
-    const SYSTEM: &[&str] = &["/System/", "/usr/libexec/", "/usr/sbin/", "/sbin/"];
     let mut ancestor = Some(std::process::id());
     while let Some(current) = ancestor.filter(|p| *p > 1) {
         if current == pid {
@@ -89,13 +80,47 @@ fn is_protected(pid: u32) -> bool {
         }
         ancestor = crate::process::read_facts(current).and_then(|f| f.parent);
     }
-    let Ok(number) = i32::try_from(pid) else { return true };
-    pid <= 1
-        // If the path cannot be read, leave the program alone.
-        || libproc::proc_pid::pidpath(number).map_or(true, |path| SYSTEM.iter().any(|s| path.starts_with(s)))
+    // If the path cannot be read, leave the program alone.
+    pid <= 1 || path_of(pid).is_none_or(|path| SYSTEM.iter().any(|s| path.starts_with(s)))
 }
 
-#[cfg(all(test, target_os = "macos"))]
+// Tools an attack can borrow, such as sh, curl and osascript, live in /bin and /usr/bin and are not listed.
+#[cfg(target_os = "macos")]
+const SYSTEM: &[&str] = &["/System/", "/usr/libexec/", "/usr/sbin/", "/sbin/"];
+/// Ending one of these would end the whole session or lock someone out.
+#[cfg(target_os = "linux")]
+const SYSTEM: &[&str] = &[
+    "/usr/lib/systemd/",
+    "/usr/lib/openssh/",
+    "/usr/lib/polkit-1/",
+    "/usr/libexec/",
+    "/usr/sbin/",
+    "/usr/bin/dbus-",
+    "/usr/bin/gnome-shell",
+    "/usr/bin/kwin_",
+    "/usr/bin/login",
+    "/usr/bin/Xorg",
+    "/usr/bin/Xwayland",
+];
+
+#[cfg(target_os = "macos")]
+fn path_of(pid: u32) -> Option<String> {
+    libproc::proc_pid::pidpath(i32::try_from(pid).ok()?).ok()
+}
+
+/// Programs of the kernel have no path.
+#[cfg(target_os = "linux")]
+fn path_of(pid: u32) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let link = format!("/proc/{pid}/exe");
+    let path = std::fs::read_link(&link).ok()?;
+    // A program can arrange its own view of the disk, where its file only seems to be in a system folder.
+    let same = |a: std::fs::Metadata, b: std::fs::Metadata| (a.dev(), a.ino()) == (b.dev(), b.ino());
+    let is_real = std::fs::metadata(&link).ok().zip(std::fs::metadata(&path).ok()).is_some_and(|(a, b)| same(a, b));
+    Some(if is_real { path.to_string_lossy().into_owned() } else { String::new() })
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests {
     use super::*;
     use crate::process::{list_all, read_facts};
@@ -137,12 +162,10 @@ mod tests {
         assert!(is_protected(1));
         assert!(is_protected(std::process::id()));
         assert_eq!(stop(std::process::id(), start_time(std::process::id())), Err(StopError::Protected));
-        let finder = list_all().into_iter().find(|p| {
-            i32::try_from(*p)
-                .ok()
-                .and_then(|p| libproc::proc_pid::pidpath(p).ok())
-                .is_some_and(|p| p.starts_with("/System/"))
-        });
-        assert!(is_protected(finder.expect("no system program found")));
+        let of_system = |pid: &u32| path_of(*pid).is_some_and(|path| path.starts_with(SYSTEM[0]));
+        assert!(list_all().into_iter().filter(of_system).all(is_protected));
+        // Not among our own ancestors, so only its path can protect it.
+        #[cfg(target_os = "macos")]
+        assert!(list_all().iter().any(of_system), "no system program found");
     }
 }

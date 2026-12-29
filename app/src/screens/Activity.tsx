@@ -8,7 +8,7 @@ import { LiquidButton } from "../ui/LiquidButton";
 import { Menu } from "../ui/Menu";
 import { Pills } from "../ui/Pills";
 import { Squircle } from "../ui/Squircle";
-import { ago, clean } from "../words";
+import { ago, askedFor, clean } from "../words";
 import { Empty, ListSkeleton, NotRunning } from "./shared";
 
 type Filter = "all" | "handled" | "you";
@@ -117,7 +117,7 @@ function Row({ event, open, onToggle, onCopy }: { event: Happening; open: boolea
             <p className="text">{clean(event.body)}</p>
             <p className="subject">{clean(event.subject)}</p>
             {event.rules.includes("bad-website") && (
-              <LiquidButton waiting="Waiting for your password" done="Trusted" onPress={trust}>
+              <LiquidButton waiting={`Waiting for your ${askedFor()}`} done="Trusted" onPress={trust}>
                 Trust this website
               </LiquidButton>
             )}

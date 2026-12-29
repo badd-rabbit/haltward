@@ -4,7 +4,7 @@ use crate::ask::Fault;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
@@ -77,7 +77,7 @@ pub fn scan(app: AppHandle, place: Place, progress: Channel<Progress>) -> Result
     let Some(paths) = pick(&app, place) else { return Ok(None) };
     let command = crate::admin::command(true)
         .ok_or_else(|| Fault::failed("Haltward is not installed, so nothing can be scanned yet."))?;
-    let mut child = Command::new(command)
+    let mut child = crate::quiet(command)
         .args(["scan", "--json", "--count", "--"])
         .args(paths)
         .stdin(Stdio::null())

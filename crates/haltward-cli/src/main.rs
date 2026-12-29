@@ -1,11 +1,11 @@
-#[cfg(target_os = "macos")]
 mod install;
 mod messages;
 mod preview;
-#[cfg(target_os = "macos")]
+mod safe;
 mod service;
-#[cfg(target_os = "macos")]
 mod shell;
+#[cfg(windows)]
+mod toast;
 
 use clap::{Parser, Subcommand};
 use haltward_engine::{Engine, ScanError, Verdict, analyze_command};
@@ -35,13 +35,19 @@ struct Cli {
     #[arg(long, group = "mode")]
     uninstall: bool,
     /// What to do with quarantined files when uninstalling. Asks if not given.
-    #[cfg(target_os = "macos")]
     #[arg(long, requires = "uninstall", value_name = "CHOICE")]
     quarantine: Option<install::Keep>,
     /// For tests: write or remove files under this folder, and start nothing.
-    #[cfg(target_os = "macos")]
     #[arg(long, hide = true, value_name = "FOLDER")]
     stage: Option<PathBuf>,
+    /// Keep the window open at the end. For the entry in the list of installed apps.
+    #[cfg(windows)]
+    #[arg(long, hide = true, requires = "uninstall")]
+    wait: bool,
+    /// Write the installer package to this file instead of installing it.
+    #[cfg(target_os = "linux")]
+    #[arg(long, group = "mode", value_name = "FILE")]
+    package: Option<PathBuf>,
     /// Stop the preview after this many seconds.
     #[arg(long, requires = "try", value_name = "SECONDS")]
     seconds: Option<u64>,
@@ -75,28 +81,22 @@ enum Action {
     /// Show what is protecting this computer.
     Status,
     /// Show what Haltward found and did.
-    #[cfg(target_os = "macos")]
     History,
     /// List, restore or delete quarantined files.
-    #[cfg(target_os = "macos")]
     Quarantine {
         #[command(subcommand)]
         action: Option<QuarantineAction>,
     },
     /// Turn a guard on or off.
-    #[cfg(target_os = "macos")]
     Guard { name: GuardName, state: OnOff },
     /// Turn website checking on or off, or allow one website.
-    #[cfg(target_os = "macos")]
     Links {
         #[command(subcommand)]
         action: LinksAction,
     },
     /// Check commands before they run, in your own terminal.
-    #[cfg(target_os = "macos")]
     Shell { state: Option<OnOff> },
     /// Shows notifications. Started by the system.
-    #[cfg(target_os = "macos")]
     #[command(hide = true)]
     Notifier {
         #[arg(long)]
@@ -104,7 +104,6 @@ enum Action {
     },
 }
 
-#[cfg(target_os = "macos")]
 #[derive(Subcommand)]
 enum QuarantineAction {
     /// Put a file back where it was. It will not be quarantined again.
@@ -113,7 +112,6 @@ enum QuarantineAction {
     Delete { number: String },
 }
 
-#[cfg(target_os = "macos")]
 #[derive(Subcommand)]
 enum LinksAction {
     On,
@@ -124,7 +122,6 @@ enum LinksAction {
     },
 }
 
-#[cfg(target_os = "macos")]
 #[derive(Clone, Copy, clap::ValueEnum)]
 enum GuardName {
     Commands,
@@ -132,14 +129,15 @@ enum GuardName {
     Links,
 }
 
-#[cfg(target_os = "macos")]
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum OnOff {
     On,
     Off,
 }
 
-#[cfg(target_os = "macos")]
+/// What the system asks for.
+const PERMISSION: &str = if cfg!(windows) { "permission" } else { "password" };
+
 fn guard(name: GuardName, state: OnOff) -> Result<u8, String> {
     use haltward_ipc::{Request, Switch};
     let (guard, word) = match name {
@@ -149,13 +147,12 @@ fn guard(name: GuardName, state: OnOff) -> Result<u8, String> {
     };
     let on = state == OnOff::On;
     if !install::is_root() && std::env::var_os("HALTWARD_SOCKET").is_none() {
-        println!("Changing protection needs your password.");
+        println!("Changing protection needs your {PERMISSION}.");
         return install::with_password(&["guard", word, if on { "on" } else { "off" }]);
     }
     service::act(&Request::Switch { guard, on })
 }
 
-#[cfg(target_os = "macos")]
 fn links(action: LinksAction) -> Result<u8, String> {
     use haltward_ipc::Request;
     let site = match action {
@@ -164,15 +161,18 @@ fn links(action: LinksAction) -> Result<u8, String> {
         LinksAction::Allow { site } => site,
     };
     if !install::is_root() && std::env::var_os("HALTWARD_SOCKET").is_none() {
-        println!("Changing protection needs your password.");
+        println!("Changing protection needs your {PERMISSION}.");
         return install::with_password(&["links", "allow", "--", &site]);
     }
     service::act(&Request::AllowSite { site })
 }
 
-#[cfg(target_os = "macos")]
 fn other(cli: Cli) -> Result<u8, String> {
     use haltward_ipc::Request;
+    #[cfg(target_os = "linux")]
+    if let Some(file) = cli.package {
+        return install::package(&file);
+    }
     match cli.action {
         Some(Action::Status) => service::status(),
         Some(Action::History) => service::history(),
@@ -180,7 +180,7 @@ fn other(cli: Cli) -> Result<u8, String> {
         Some(Action::Quarantine { action: Some(QuarantineAction::Restore { number }) })
             if !install::is_root() && std::env::var_os("HALTWARD_SOCKET").is_none() =>
         {
-            println!("Restoring a dangerous file needs your password.");
+            println!("Restoring a dangerous file needs your {PERMISSION}.");
             install::with_password(&["quarantine", "restore", &number])
         }
         Some(Action::Quarantine { action: Some(QuarantineAction::Restore { number }) }) => {
@@ -199,21 +199,23 @@ fn other(cli: Cli) -> Result<u8, String> {
             (Some(root), true) => install::stage(&root, None),
             (Some(root), false) => install::stage(&root, Some(cli.quarantine.unwrap_or(install::Keep::Keep))),
             (None, true) => install::install(),
-            (None, false) => install::uninstall(cli.quarantine),
+            (None, false) => {
+                let result = install::uninstall(cli.quarantine);
+                #[cfg(windows)]
+                if cli.wait {
+                    install::wait(&result);
+                }
+                result
+            }
         },
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn other(cli: Cli) -> Result<u8, String> {
-    if let Some(Action::Status) = cli.action {
-        println!("{}", messages::STATUS);
-        return Ok(0);
-    }
-    Err(messages::NOT_YET.into())
-}
-
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    if let Some(code) = install::tell() {
+        return ExitCode::from(code);
+    }
     let cli = Cli::parse();
     let result = match cli.action {
         Some(Action::Scan { paths, json, count }) => scan(&paths, json, count),
@@ -241,7 +243,6 @@ fn exit_code(verdict: Verdict) -> u8 {
 
 /// Uses the installed threat list if there is one. The guard's own, newer copy is private.
 fn engine() -> Result<Engine, String> {
-    #[cfg(target_os = "macos")]
     if let Some(engine) = service::installed_engine() {
         return Ok(engine);
     }
@@ -321,10 +322,7 @@ fn check_entered() -> Result<u8, String> {
     if report.verdict() != Verdict::Dangerous {
         return Ok(0);
     }
-    #[cfg(target_os = "macos")]
     service::tell_entered(command);
-    #[cfg(not(target_os = "macos"))]
-    drop(command);
     Ok(1)
 }
 

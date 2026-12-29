@@ -1,9 +1,21 @@
 //! The background service. It is the only part of Haltward that acts.
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux", windows))]
 
+#[cfg(unix)]
+#[path = "door_unix.rs"]
+mod door;
+#[cfg(windows)]
+#[path = "door_windows.rs"]
+mod door;
 mod files;
+#[cfg(target_os = "macos")]
 mod handover;
+#[cfg(target_os = "macos")]
 mod helper;
+#[cfg(target_os = "macos")]
+mod helpers;
+#[cfg(not(target_os = "macos"))]
+#[path = "helpers_none.rs"]
 mod helpers;
 mod history;
 mod links;
@@ -12,11 +24,22 @@ mod quarantine;
 mod seen;
 mod server;
 mod service;
+#[cfg(target_os = "linux")]
+#[path = "system_linux.rs"]
+mod system;
+#[cfg(target_os = "macos")]
+#[path = "system_macos.rs"]
+mod system;
+#[cfg(windows)]
+#[path = "system_windows.rs"]
+mod system;
 mod threats;
 
+#[cfg(target_os = "macos")]
 pub use helper::help;
 pub use links::Links;
-pub use service::{Config, run};
+pub use service::{Config, Stop, run};
+pub use system::me;
 pub use threats::{Source, engine_with};
 
 fn now() -> u64 {

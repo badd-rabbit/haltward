@@ -1,7 +1,6 @@
 //! The shell add-on. It changes only this person's own profile, so no password is needed.
 
 use crate::ask::Fault;
-use std::process::Command;
 
 /// `None` when it cannot be told, for example with an older Haltward.
 #[tauri::command(async)]
@@ -34,5 +33,5 @@ fn run(state: &str) -> Result<std::process::Output, Fault> {
     let command = crate::admin::command(false).filter(|_| crate::test_socket().is_none());
     let command = command.ok_or_else(|| Fault::failed("Haltward is not installed."))?;
     let words: &[&str] = if state == "status" { &["shell"] } else { &["shell", state] };
-    Command::new(command).args(words).output().map_err(|error| Fault::failed(error.to_string()))
+    crate::quiet(command).args(words).output().map_err(|error| Fault::failed(error.to_string()))
 }

@@ -3,7 +3,6 @@
 use haltward_ipc::Event;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 const LIMIT: u64 = 5 * 1024 * 1024;
@@ -22,7 +21,11 @@ impl History {
         if fs::metadata(&self.path).is_ok_and(|m| m.len() >= self.limit) {
             fs::rename(&self.path, self.older())?;
         }
-        let mut file = OpenOptions::new().read(true).append(true).create(true).mode(0o600).open(&self.path)?;
+        let mut options = OpenOptions::new();
+        options.read(true).append(true).create(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&self.path)?;
         let mut line = serde_json::to_vec(event)?;
         line.push(b'\n');
         if !ends_with_newline(&mut file)? {

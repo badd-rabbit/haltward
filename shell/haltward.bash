@@ -2,7 +2,9 @@
 [ -n "${BASH_VERSION-}" ] || return 0
 case $- in *i*) ;; *) return 0 ;; esac
 [ -z "${__haltward_bin-}" ] || return 0
-__haltward_bin=$(builtin cd "$(dirname "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd -P)/MacOS/haltward
+__haltward_bin=$(builtin cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd -P)/haltward
+# Inside a Mac app the program has a folder of its own.
+[ -x "$__haltward_bin" ] || __haltward_bin=${__haltward_bin%/*/haltward}/MacOS/haltward
 
 # Prints what Haltward says. Fails only when the text must not run.
 __haltward_ask() {

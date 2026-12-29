@@ -17,10 +17,10 @@ There is no "run it anyway". Someone who is being tricked would press it. `haltw
 ## On and off
 
 - Off until accepted. Offered after `haltward --install`, on the window's first run, and as Terminal under Guards.
-- `haltward shell on` adds one marked line to the profile of zsh, bash or fish, for the shells in use. `haltward shell off` removes it. Neither needs a password, and both refuse to run as root.
+- `haltward shell on` adds one marked line to the profile of zsh, bash or fish, for the shells in use. Settings left for a shell that is not installed do not count. `haltward shell off` removes it. Neither needs a password, and both refuse to run as root.
 - A profile that is a link stays a link. One that cannot be written is left alone, and the line to add by hand is shown.
 - Uninstalling removes the line for the person at the screen. For anyone else it finds no script and does nothing.
-- The scripts are inside `/Library/Application Support/Haltward/Haltward.app`, where only an administrator can change them.
+- The scripts are inside `/Library/Application Support/Haltward/Haltward.app`, where only an administrator can change them. On Linux they are in `/usr/lib/haltward/shell`.
 
 ## Never in the way
 
@@ -34,7 +34,8 @@ There is no "run it anyway". Someone who is being tricked would press it. `haltw
 | bash 4 and later | Enter first runs the check, then accepts the line | Typed, pasted, vi mode, on 5.3 |
 | bash 3.2 (macOS) | `DEBUG` trap, armed after each prompt | Typed, vi mode |
 | fish | Enter runs the check and `execute` as one step, so keys typed ahead stay apart | Typed, pasted, vi mode, on 4.10. The fish 3 key code is untested |
-| PowerShell | Planned for phase 7 | |
+| bash on Linux | As bash 4 and later. Only `.bashrc` gets the line, because the desktop reads the sign-in files itself | Typed, pasted, vi mode, on Ubuntu 26.04 |
+| Windows PowerShell 5.1 | Enter first runs the check, then accepts the line. It needs PSReadLine, which comes with Windows | Typed, on one Windows 11 laptop. Pasted text, vi mode and PowerShell 7 are untested |
 
 ## Limits
 
@@ -43,4 +44,8 @@ There is no "run it anyway". Someone who is being tricked would press it. `haltw
 - Bash 4 and later sees each line of an unfinished command alone, so an attack split with `\` can pass. Pasted text arrives as one piece and is checked whole.
 - Bash 3.2 also checks pasted lines one by one. It sees only the first part of a line that starts with a space when the history ignores those, and it steps aside when the profile already has a `DEBUG` trap.
 - A profile that sets its own Enter key after Haltward's line replaces the check in bash and fish.
+- PowerShell runs no profile at all where scripts are switched off, which is how Windows starts out. `haltward shell on` then changes nothing and shows the command that allows it.
+- If something else already handles Enter in PowerShell, the add-on leaves it alone and says so.
+- A profile saved as UTF-16 is not changed. Add the line by hand there.
+- `cmd` cannot be covered.
 - The background guard still watches all of these.

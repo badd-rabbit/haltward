@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { App } from "./App";
 import type { Bridge, Status } from "./bridge";
-import { ago, clean, fileName, mood, scanWords } from "./words";
+import { ago, clean, fileName, mood, scanWords, systemOf } from "./words";
 
 const absent = { kind: "absent", message: "Haltward is not running." };
 const cancelled = { kind: "cancelled", message: "Nothing was changed." };
@@ -207,6 +207,51 @@ describe("first run, the terminal", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Check my commands" }));
     expect(await screen.findByRole("button", { name: "Open Haltward" })).toBeTruthy();
     expect(bridge.setTerminal).toHaveBeenCalledWith(true);
+  });
+});
+
+describe("on Linux", () => {
+  const browser = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15";
+  beforeEach(() => void vi.spyOn(navigator, "userAgent", "get").mockReturnValue(browser));
+  afterEach(() => vi.restoreAllMocks());
+
+  it("never sends people to settings that only a Mac has", async () => {
+    const { bridge, status } = fake();
+    status.guards[1] = { name: "Files", state: "needs_permission", detail: "Haltward cannot watch everything." };
+    bridge.status.mockResolvedValue(status);
+    await show(bridge);
+    expect(await screen.findByText("Haltward cannot watch everything.")).toBeTruthy();
+    expect(screen.queryByText("Open System Settings")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
+    expect(await screen.findByText("Show in the top bar")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(bridge.openUninstaller).toHaveBeenCalledOnce();
+  });
+
+  it("is told apart from the others", () => {
+    expect(systemOf(browser)).toBe("linux");
+    expect(systemOf("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/140.0")).toBe("windows");
+    expect(systemOf("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15")).toBe("mac");
+  });
+});
+
+describe("on Windows", () => {
+  const browser = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0";
+  beforeEach(() => void vi.spyOn(navigator, "userAgent", "get").mockReturnValue(browser));
+  afterEach(() => vi.restoreAllMocks());
+
+  it("asks for permission, because Windows wants no password", async () => {
+    const { bridge } = fake();
+    await show(bridge);
+    fireEvent.click(await screen.findByRole("button", { name: /^Guards/ }));
+    expect(await screen.findByText(/needs your permission/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
+    expect(await screen.findByText("Show in the taskbar")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open uninstaller" })).toBeTruthy();
+  });
+
+  it("knows how Windows writes places", () => {
+    expect(fileName("C:\\Users\\Ann B\\Downloads\\invoice.exe")).toBe("invoice.exe");
   });
 });
 

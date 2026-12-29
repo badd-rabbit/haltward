@@ -5,6 +5,7 @@ use crate::handover::{FromHelper, Link, ToHelper};
 use crate::lock;
 use crate::messages;
 use crate::service::{Allowed, Service, TURNED_OFF, person};
+use crate::system;
 use haltward_ipc::{Guard, GuardState, Held, Response};
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
@@ -100,7 +101,7 @@ impl Service {
                     (FromHelper::File { path }, Some(file)) if is_plain(&path) => {
                         if !lock(&self.settings).files {
                             missed = true;
-                        } else if let Some(report) = self.check(&engine, &mut checker, &file) {
+                        } else if let Some(report) = self.check(&engine, &mut checker, &file, false) {
                             let mut broken = None;
                             self.judge_file(&path, Some(&path), &report, user, |fingerprint| {
                                 let held = self
@@ -232,11 +233,7 @@ impl Service {
     /// The helper belongs to the person, so anything in their account can end it. Start it again.
     pub fn keep_helper_running(&self) {
         let user = person(None);
-        if self.expects_helper
-            && rustix::process::geteuid().is_root()
-            && user != 0
-            && !lock(&self.helpers).contains_key(&user)
-        {
+        if self.expects_helper && system::me() == 0 && user != 0 && !lock(&self.helpers).contains_key(&user) {
             let domain = format!("gui/{user}");
             for arguments in [
                 vec!["bootstrap", &domain, LAUNCH_AGENT],

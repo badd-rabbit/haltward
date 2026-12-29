@@ -4,7 +4,14 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+#[cfg(target_os = "macos")]
 pub const SOCKET: &str = "/var/run/haltward.sock";
+/// In a folder that only the guard can write to and that the system removes with it.
+#[cfg(target_os = "linux")]
+pub const SOCKET: &str = "/run/haltward/socket";
+/// Only an administrator can create anything under this name, so no other program can pretend to be the guard.
+#[cfg(windows)]
+pub const SOCKET: &str = r"\\.\pipe\ProtectedPrefix\Administrators\Haltward";
 pub const MAX_MESSAGE: usize = 64 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -138,69 +145,33 @@ pub enum ClientError {
     BadAnswer(String),
 }
 
+/// Where a test copy of the service listens, which keeps everything in `data`.
 #[cfg(unix)]
+pub fn socket_for(data: &std::path::Path) -> PathBuf {
+    data.join("socket")
+}
+
+/// Windows keeps these names in one place for the whole computer, not in folders.
+#[cfg(windows)]
+pub fn socket_for(data: &std::path::Path) -> PathBuf {
+    let plain = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
+    format!(r"\\.\pipe\haltward-{}", data.to_string_lossy().chars().map(plain).collect::<String>()).into()
+}
+
+/// The entrance for administrators beside the one for everyone. Windows checks who may open it.
+#[cfg(windows)]
+pub fn for_administrators(socket: &std::path::Path) -> PathBuf {
+    let mut name = socket.as_os_str().to_owned();
+    name.push(".administrators");
+    name.into()
+}
+
+/// What an ordinary caller may do: read and write, but not open another entrance under the same name.
+#[cfg(windows)]
+pub const CALLER_RIGHTS: u32 = 0x0012_019B;
+
+#[cfg(any(unix, windows))]
 pub use client::Client;
 
-#[cfg(unix)]
-mod client {
-    use super::{ClientError, Event, Request, Response};
-    use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixStream;
-    use std::path::Path;
-    use std::time::Duration;
-
-    pub struct Client {
-        reader: BufReader<UnixStream>,
-    }
-
-    impl Client {
-        pub fn connect(socket: &Path) -> Result<Self, ClientError> {
-            let stream = UnixStream::connect(socket).map_err(|_| ClientError::NotRunning)?;
-            Ok(Self { reader: BufReader::new(stream) })
-        }
-
-        pub fn ask(&mut self, request: &Request) -> Result<Response, ClientError> {
-            // Downloading the list may take the service five minutes.
-            let patience = if *request == Request::UpdateThreats { 330 } else { 10 };
-            self.reader.get_ref().set_read_timeout(Some(Duration::from_secs(patience))).map_err(bad)?;
-            self.send(request)?;
-            self.next()
-        }
-
-        /// Calls `on_event` for each event until the service goes away.
-        pub fn watch(mut self, mut on_event: impl FnMut(Event)) -> Result<(), ClientError> {
-            self.send(&Request::Watch)?;
-            loop {
-                match self.next()? {
-                    Response::Event(event) => on_event(event),
-                    Response::Error(message) => return Err(ClientError::BadAnswer(message)),
-                    _ => {}
-                }
-            }
-        }
-
-        fn send(&mut self, request: &Request) -> Result<(), ClientError> {
-            let mut line = serde_json::to_vec(request).map_err(bad)?;
-            line.push(b'\n');
-            self.reader.get_mut().write_all(&line).map_err(bad)
-        }
-
-        fn next(&mut self) -> Result<Response, ClientError> {
-            let mut line = String::new();
-            loop {
-                line.clear();
-                if self.reader.read_line(&mut line).map_err(bad)? == 0 {
-                    return Err(ClientError::NotRunning);
-                }
-                // Blank lines only show that the service is alive.
-                if !line.trim().is_empty() {
-                    return serde_json::from_str(&line).map_err(bad);
-                }
-            }
-        }
-    }
-
-    fn bad(error: impl std::fmt::Display) -> ClientError {
-        ClientError::BadAnswer(error.to_string())
-    }
-}
+#[cfg(any(unix, windows))]
+mod client;

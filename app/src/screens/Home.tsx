@@ -7,7 +7,7 @@ import { Icon } from "../ui/icons";
 import { Menu } from "../ui/Menu";
 import { type Progress, ProgressButton } from "../ui/ProgressButton";
 import { Squircle } from "../ui/Squircle";
-import { fileName, clean, mood, scanWords, stateWord } from "../words";
+import { fileName, clean, mood, scanWords, stateWord, systemOf } from "../words";
 
 /** Kept outside the screen, so a scan goes on while people look elsewhere. */
 export function useScan() {
@@ -71,7 +71,7 @@ export function Home({ scan, onGuards, onRepair }: Props) {
                   Turn protection on
                 </Squircle>
               )}
-              {now.fix === "permission" && (
+              {now.fix === "permission" && systemOf(navigator.userAgent) === "mac" && (
                 <Squircle as="button" radius={18} className="button button-accent" onClick={() => bridge.openPrivacySettings()}>
                   Open System Settings
                 </Squircle>

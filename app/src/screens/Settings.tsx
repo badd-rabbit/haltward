@@ -4,9 +4,11 @@ import { useGuard } from "../guard";
 import { Pills } from "../ui/Pills";
 import { Squircle } from "../ui/Squircle";
 import { Switch } from "../ui/Switch";
+import { GATE_PLACE, systemOf } from "../words";
 
 export function Settings({ choices, onChange }: { choices: Choices; onChange: (next: Choices) => void }) {
   const { bridge, status, say } = useGuard();
+  const system = systemOf(navigator.userAgent);
   return (
     <>
       <h1 className="page-title">Settings</h1>
@@ -27,7 +29,7 @@ export function Settings({ choices, onChange }: { choices: Choices; onChange: (n
       </section>
       <section className="setting">
         <div>
-          <h2 id="menu-bar">Show in the menu bar</h2>
+          <h2 id="menu-bar">Show in the {GATE_PLACE[system]}</h2>
           <p id="menu-bar-about">A small gate that opens this window. It comes back when you sign in.</p>
         </div>
         <Switch
@@ -40,10 +42,10 @@ export function Settings({ choices, onChange }: { choices: Choices; onChange: (n
       <section className="setting">
         <div>
           <h2>Remove Haltward</h2>
-          <p>Opens the uninstaller. It puts your internet settings back and keeps quarantined files.</p>
+          <p>{system === "linux" ? "" : "Opens the uninstaller. "}It puts your internet settings back and keeps quarantined files.</p>
         </div>
         <Squircle as="button" radius={18} className="button" onClick={() => bridge.openUninstaller().catch((error) => say(explain(error)))}>
-          Open uninstaller
+          {system === "linux" ? "Remove" : "Open uninstaller"}
         </Squircle>
       </section>
       <p className="page-note" style={{ marginTop: 20 }}>

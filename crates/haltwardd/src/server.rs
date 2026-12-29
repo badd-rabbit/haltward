@@ -1,12 +1,12 @@
 //! Answers the terminal app, the notifier and, later, the window.
 
+use crate::door::{Door, Stream};
 use crate::service::Service;
+#[cfg(target_os = "macos")]
+use crate::system;
 use haltward_ipc::{MAX_MESSAGE, Request, Response};
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -16,30 +16,11 @@ const HEARTBEAT: Duration = Duration::from_secs(30);
 const MOST_PER_USER: usize = 16;
 const MOST: usize = 64;
 
-pub fn listen(socket: &Path) -> io::Result<UnixListener> {
-    if UnixStream::connect(socket).is_ok() {
-        return Err(io::Error::new(io::ErrorKind::AddrInUse, "Haltward is already running"));
-    }
-    match std::fs::remove_file(socket) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
-    let listener = UnixListener::bind(socket)?;
-    // Everyone may connect. What they may see depends on who they are.
-    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o666))?;
-    Ok(listener)
-}
-
-pub fn serve(listener: &UnixListener, service: &Arc<Service>) {
+pub fn serve(door: &Door, service: &Arc<Service>) {
     let open: Arc<Mutex<HashMap<u32, usize>>> = Arc::default();
-    for stream in listener.incoming() {
-        let Ok(stream) = stream else {
-            std::thread::sleep(Duration::from_millis(100));
-            continue;
-        };
-        // Ask the system who is calling. Nothing in the message can change this.
-        let Ok((user, _)) = nix::unistd::getpeereid(&stream) else { continue };
-        let user = user.as_raw();
+    loop {
+        // The system says who is calling. Nothing in the message can change this.
+        let Some((stream, user)) = door.next() else { continue };
         {
             let mut open = crate::lock(&open);
             if open.values().sum::<usize>() >= MOST || open.get(&user).is_some_and(|n| *n >= MOST_PER_USER) {
@@ -70,7 +51,7 @@ impl Drop for Slot {
     }
 }
 
-fn converse(mut stream: UnixStream, user: u32, service: &Service) -> io::Result<()> {
+fn converse(mut stream: Stream, user: u32, service: &Service) -> io::Result<()> {
     stream.set_write_timeout(Some(PATIENCE))?;
     let mut rest = vec![];
     while let Some(line) = read_line(&mut stream, &mut rest)? {
@@ -82,7 +63,8 @@ fn converse(mut stream: UnixStream, user: u32, service: &Service) -> io::Result<
             return watch(&mut stream, user, service);
         }
         // Root needs no helper, and must never take orders from one.
-        if request == Request::Helper && (user != 0 || rustix::process::geteuid().is_root()) {
+        #[cfg(target_os = "macos")]
+        if request == Request::Helper && (user != 0 || system::me() == 0) {
             return service.work_with_helper(stream, user);
         }
         send(&mut stream, &service.answer(request, user))?;
@@ -91,7 +73,7 @@ fn converse(mut stream: UnixStream, user: u32, service: &Service) -> io::Result<
 }
 
 /// Reads one line. The whole line must arrive in time, so a slow sender cannot hold a place for long.
-fn read_line(stream: &mut UnixStream, rest: &mut Vec<u8>) -> io::Result<Option<Vec<u8>>> {
+fn read_line(stream: &mut Stream, rest: &mut Vec<u8>) -> io::Result<Option<Vec<u8>>> {
     let started = Instant::now();
     let mut chunk = [0; 4096];
     loop {
@@ -112,7 +94,7 @@ fn read_line(stream: &mut UnixStream, rest: &mut Vec<u8>) -> io::Result<Option<V
     }
 }
 
-fn watch(stream: &mut UnixStream, user: u32, service: &Service) -> io::Result<()> {
+fn watch(stream: &mut Stream, user: u32, service: &Service) -> io::Result<()> {
     let events = service.subscribe(user);
     // Shows the listener that it will not miss anything from here on.
     stream.write_all(b"\n")?;
@@ -126,7 +108,7 @@ fn watch(stream: &mut UnixStream, user: u32, service: &Service) -> io::Result<()
     }
 }
 
-fn send(stream: &mut UnixStream, response: &Response) -> io::Result<()> {
+fn send(stream: &mut Stream, response: &Response) -> io::Result<()> {
     let mut line = serde_json::to_vec(response)?;
     line.push(b'\n');
     stream.write_all(&line)

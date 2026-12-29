@@ -13,6 +13,15 @@ sysinfo = "0.40.5"
 thiserror = "2.0.24"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-haltward-dns.workspace = true
 libproc = "0.15.0"
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+haltward-dns.workspace = true
 rustix = { version = "1.1.7", features = ["process"] }
+
+[target.'cfg(windows)'.dependencies]
+ferrisetw = "1.2.1"
+haltward-dns.workspace = true
+ipconfig = { version = "0.3.5", default-features = false }
+sha2 = "0.11.3"
+winreg = "0.56.0"

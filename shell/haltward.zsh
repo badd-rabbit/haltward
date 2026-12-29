@@ -1,6 +1,8 @@
 # Haltward shell add-on for zsh. Checks each line when it is entered, before it runs.
 [[ -o interactive && -z ${__haltward_bin-} ]] || return 0
-typeset -g __haltward_bin=${${(%):-%x}:A:h:h:h}/MacOS/haltward
+typeset -g __haltward_bin=${${(%):-%x}:A:h:h}/haltward
+# Inside a Mac app the program has a folder of its own.
+[[ -x $__haltward_bin ]] || __haltward_bin=${__haltward_bin:h:h}/MacOS/haltward
 
 __haltward_check() {
   emulate -L zsh

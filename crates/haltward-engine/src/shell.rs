@@ -4,7 +4,7 @@
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Dialect {
     Posix,
-    /// Backslash is an ordinary path character.
+    /// Backslash is an ordinary path character, and a backtick only protects the next one.
     Windows,
 }
 
@@ -228,6 +228,7 @@ impl Parser {
                                     self.at += 1;
                                 }
                             }
+                            '`' if self.dialect == Dialect::Windows => self.at += 1,
                             '$' | '`' => self.expansion(&mut word),
                             _ => {
                                 word.text.push(c);

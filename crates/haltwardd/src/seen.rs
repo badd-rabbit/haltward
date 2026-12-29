@@ -5,9 +5,8 @@
 
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::fs::{self, Metadata};
+use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// Two halves of this many files take about 25 MB when full.
@@ -16,20 +15,35 @@ const ENTRY: usize = 24;
 
 /// Stands for one file in one state. Any change to the file gives another key, because programs cannot choose
 /// the time of the last change.
+///
+/// Windows shows that time only to programs with unsafe code. The times it does show can be set by anyone, so there
+/// the guard never trusts a key for a file that was just written. See `Folders::next`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Key([u8; 16]);
 
 impl Key {
-    pub fn of(file: &Metadata) -> Self {
+    pub fn of(file: &File) -> io::Result<Self> {
         let mut hash = Sha256::new();
-        for number in [file.dev(), file.ino(), file.size()] {
-            hash.update(number.to_le_bytes());
-        }
-        for number in [file.ctime(), file.ctime_nsec()] {
+        for number in Self::facts(file)? {
             hash.update(number.to_le_bytes());
         }
         let hash = hash.finalize();
-        Self(std::array::from_fn(|at| hash[at]))
+        Ok(Self(std::array::from_fn(|at| hash[at])))
+    }
+
+    #[cfg(unix)]
+    fn facts(file: &File) -> io::Result<[u64; 5]> {
+        use std::os::unix::fs::MetadataExt;
+        let info = file.metadata()?;
+        Ok([info.dev(), info.ino(), info.size(), info.ctime().cast_unsigned(), info.ctime_nsec().cast_unsigned()])
+    }
+
+    #[cfg(windows)]
+    fn facts(file: &File) -> io::Result<[u64; 5]> {
+        let info = winapi_util::file::information(file)?;
+        let time = |time: Option<u64>| time.unwrap_or(0);
+        let (written, created) = (time(info.last_write_time()), time(info.creation_time()));
+        Ok([info.volume_serial_number(), info.file_index(), info.file_size(), written, created])
     }
 }
 
@@ -121,7 +135,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (file, store) = (dir.path().join("file"), dir.path().join("seen"));
         fs::write(&file, "a").unwrap();
-        let key = || Key::of(&fs::metadata(&file).unwrap());
+        let key = || Key::of(&File::open(&file).unwrap()).unwrap();
         let (before, rules) = (key(), [1; 32]);
         let mut seen = Seen::open(&store);
         assert_eq!(seen.find(&rules, before), None);
@@ -133,10 +147,13 @@ mod tests {
         assert_eq!(seen.find(&rules, key()), Some(7));
         assert_eq!(seen.find(&[2; 32], key()), None);
         // Same size, and an old date put back.
-        let date = fs::metadata(&file).unwrap().modified().unwrap();
-        fs::write(&file, "b").unwrap();
-        fs::File::options().write(true).open(&file).unwrap().set_modified(date).unwrap();
-        assert_eq!(seen.find(&rules, key()), None);
+        #[cfg(unix)]
+        {
+            let date = fs::metadata(&file).unwrap().modified().unwrap();
+            fs::write(&file, "b").unwrap();
+            fs::File::options().write(true).open(&file).unwrap().set_modified(date).unwrap();
+            assert_eq!(seen.find(&rules, key()), None);
+        }
         // Other rules start over.
         seen.add(&[2; 32], before, 7);
         assert_eq!(seen.find(&rules, before), None);

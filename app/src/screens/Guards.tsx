@@ -7,7 +7,7 @@ import { HoldButton } from "../ui/HoldButton";
 import { type Progress, ProgressButton } from "../ui/ProgressButton";
 import { Squircle } from "../ui/Squircle";
 import { Switch } from "../ui/Switch";
-import { clean, stateWord } from "../words";
+import { askedFor, clean, stateWord } from "../words";
 import { NotRunning } from "./shared";
 
 const about: { id: SwitchName; name: string; what: string; without: string }[] = [
@@ -57,7 +57,7 @@ export function Guards() {
   return (
     <>
       <h1 className="page-title">Guards</h1>
-      <p className="page-note">Changing Commands, Files or Links needs your computer password, so nothing else can do it for you.</p>
+      <p className="page-note">Changing Commands, Files or Links needs your {askedFor() === "password" ? "computer password" : "permission"}, so nothing else can do it for you.</p>
       <Handoff ready={status !== null} skeleton={<GuardsSkeleton />}>
         {about.map(({ id, name, what, without }) => {
           const guard = status?.guards.find((guard) => guard.name === name);

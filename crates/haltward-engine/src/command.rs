@@ -26,7 +26,7 @@ pub fn analyze_command(line: &str) -> Report {
         return analysis.report;
     }
     analysis.script(line, 0);
-    let words = without_quotes(line);
+    let words = without_quotes(line).replace('`', "");
     if has_word(&words, PS_RUN) {
         analysis.powershell(line, &words, false, false);
     }
@@ -89,6 +89,7 @@ enum Rule {
     PasswordTheft,
     PasswordPrompt,
     RemoteMshta,
+    RemoteLibrary,
     HiddenWindow,
     TooLong,
 }
@@ -122,6 +123,11 @@ impl Rule {
                 "remote-mshta",
                 Dangerous,
                 "It runs a web page as a program, which is a common way to install malware.",
+            ),
+            Self::RemoteLibrary => (
+                "remote-library",
+                Dangerous,
+                "It uses a part of Windows to run a program from somewhere else, which is a common way to hide malware.",
             ),
             Self::HiddenWindow => {
                 ("hidden-window-download-run", Dangerous, "It downloads and runs a program in a window you cannot see.")
@@ -164,6 +170,8 @@ struct Analysis {
     password_prompt: bool,
     password_used: bool,
     network_seen: bool,
+    /// Started without any window by the program in front.
+    headless: bool,
 }
 
 impl Analysis {
@@ -185,9 +193,9 @@ impl Analysis {
             return Data::default();
         }
         let mut result = Data::default();
-        // Backslash means different things on Windows, so read such lines both ways.
+        // Backslashes and backticks mean different things on Windows, so read such lines both ways.
         let both: &[Dialect] =
-            if source.contains('\\') { &[Dialect::Posix, Dialect::Windows] } else { &[Dialect::Posix] };
+            if source.contains(['\\', '`']) { &[Dialect::Posix, Dialect::Windows] } else { &[Dialect::Posix] };
         for dialect in both {
             let mut scope = Scope::default();
             let mut output = Data::default();
@@ -359,19 +367,69 @@ impl Analysis {
                 Data::default()
             }
             "mshta" => {
-                if args.iter().any(|a| a.to_ascii_lowercase().contains("://")) {
+                if args.iter().any(|a| a.to_ascii_lowercase().contains("://") || is_remote_share(a)) {
                     self.flag(Rule::RemoteMshta);
                 }
                 Data::default()
             }
+            "regsvr32" | "rundll32" => {
+                let is_remote = |arg: &&str| {
+                    let arg = arg.to_ascii_lowercase();
+                    let script = arg.strip_prefix("/i:").or_else(|| arg.strip_prefix("-i:"));
+                    arg.starts_with("javascript:")
+                        || is_remote_share(&arg)
+                        || script.is_some_and(|script| script.contains("://") || is_remote_share(script))
+                };
+                if args.iter().any(is_remote) {
+                    self.flag(Rule::RemoteLibrary);
+                }
+                Data::default()
+            }
+            "certutil" | "bitsadmin" => {
+                if let Some(at) = args.iter().position(|a| a.contains("://")) {
+                    self.network_seen = true;
+                    let data = Data { downloaded: true, raw_address: is_raw_address(args[at]), ..Data::default() };
+                    if let Some(file) = args.get(at + 1) {
+                        scope.files.insert(file_key(file), data);
+                    }
+                }
+                Data::default()
+            }
+            "msiexec" => {
+                if let Some(address) = args.iter().find(|a| a.contains("://")) {
+                    self.flag(if is_raw_address(address) { Rule::RawAddressRun } else { Rule::DownloadRun });
+                }
+                Data::default()
+            }
+            // Both run the rest of the line. `start` takes options and sometimes a title first.
+            "start" | "conhost" => {
+                let outer = self.headless;
+                self.headless |= args.iter().any(|a| a.eq_ignore_ascii_case("--headless"));
+                let mut data = Data::default();
+                let is_option = |a: &&str| a.is_empty() || a.starts_with('/') || a.starts_with("--") || a.contains(' ');
+                if let Some(at) = args.iter().position(|a| !is_option(a)) {
+                    data =
+                        self.command(&program_name(args[at]), &words[at + 1..], &args[at + 1..], input, scope, depth);
+                }
+                self.headless = outer;
+                data
+            }
             "cmd" => {
                 if let Some(at) = args.iter().position(|a| matches!(a.to_ascii_lowercase().as_str(), "/c" | "/k")) {
-                    self.script(&args[at + 1..].join(" "), depth + 1);
+                    let script = match &args[at + 1..] {
+                        [whole] => (*whole).to_string(),
+                        parts => {
+                            let quoted = |a: &&str| if a.contains(' ') { format!("\"{a}\"") } else { (*a).to_string() };
+                            parts.iter().map(quoted).collect::<Vec<_>>().join(" ")
+                        }
+                    };
+                    // A caret before a letter changes nothing except how the line looks.
+                    self.script(&script.replace('^', ""), depth + 1);
                 }
                 Data::default()
             }
             "powershell" | "pwsh" => {
-                self.powershell_program(args);
+                self.powershell_program(args, depth);
                 Data::default()
             }
             "dscl" => {
@@ -515,22 +573,27 @@ impl Analysis {
         data
     }
 
-    fn powershell_program(&mut self, args: &[&str]) {
-        let (mut hidden, mut encoded, mut script) = (false, false, String::new());
+    fn powershell_program(&mut self, args: &[&str], depth: usize) {
+        let (mut hidden, mut encoded, mut script) = (self.headless, false, String::new());
+        let mut unreadable = false;
         let mut i = 0;
         while i < args.len() {
             let flag = args[i].to_ascii_lowercase().replacen('/', "-", 1);
             let next = args.get(i + 1).copied().unwrap_or_default();
             if flag.len() > 1 && "-windowstyle".starts_with(&flag) {
-                hidden = next.eq_ignore_ascii_case("hidden") || next == "1";
+                hidden |= next == "1" || (!next.is_empty() && "hidden".starts_with(&next.to_ascii_lowercase()));
                 i += 1;
             } else if flag == "-ec" || (flag.len() > 1 && "-encodedcommand".starts_with(&flag)) {
                 encoded = true;
                 script = decode_base64(next).map(|b| utf16le(&b)).unwrap_or_default();
+                unreadable = script.trim().is_empty();
                 i += 1;
             } else if flag.len() > 1 && ("-executionpolicy".starts_with(&flag) || flag == "-ep") {
                 i += 1;
             } else if flag.len() > 1 && "-file".starts_with(&flag) {
+                if is_remote_share(next) {
+                    self.flag(Rule::RemoteLibrary);
+                }
                 return;
             } else if flag.len() > 1 && "-command".starts_with(&flag) {
                 script = args[i + 1..].join(" ");
@@ -541,13 +604,20 @@ impl Analysis {
             }
             i += 1;
         }
+        if unreadable {
+            self.flag(Rule::EncodedRun);
+        }
         self.powershell(&script, &script, encoded, hidden);
+        self.script(&script, depth + 1);
     }
 
     /// `words` is the part of `script` to search for commands; addresses come from `script`.
     fn powershell(&mut self, script: &str, words: &str, encoded: bool, hidden: bool) {
+        // A backtick before a letter changes nothing except how the line looks.
+        let words = &words.replace('`', "");
         let downloads = has_word(words, PS_DOWNLOAD);
-        let runs = has_word(words, PS_RUN);
+        let interprets = has_word(words, PS_INTERPRET) || words.to_ascii_lowercase().contains("[scriptblock]::create");
+        let runs = interprets || has_word(words, PS_RUN);
         let decoded = encoded || has_word(words, &["frombase64string"]);
         if downloads && runs {
             let raw = script
@@ -562,15 +632,28 @@ impl Analysis {
             } else {
                 Rule::DownloadRun
             });
-        } else if encoded || (decoded && runs) {
+        } else if decoded && interprets {
             self.flag(Rule::EncodedRun);
         }
     }
 }
 
-const PS_RUN: &[&str] = &["iex", "invoke-expression"];
-const PS_DOWNLOAD: &[&str] =
-    &["iwr", "irm", "invoke-webrequest", "invoke-restmethod", "downloadstring", "downloaddata", "curl", "wget"];
+/// Run text as commands.
+const PS_INTERPRET: &[&str] = &["iex", "invoke-expression"];
+/// Run text or a file.
+const PS_RUN: &[&str] = &["iex", "invoke-expression", "start-process", "saps", "invoke-item"];
+const PS_DOWNLOAD: &[&str] = &[
+    "iwr",
+    "irm",
+    "invoke-webrequest",
+    "invoke-restmethod",
+    "start-bitstransfer",
+    "downloadstring",
+    "downloaddata",
+    "downloadfile",
+    "curl",
+    "wget",
+];
 
 fn has_word(text: &str, wanted: &[&str]) -> bool {
     text.split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
@@ -613,7 +696,14 @@ fn short_flag(arg: &str, flag: char) -> bool {
 }
 
 fn file_key(path: &str) -> String {
-    path.strip_prefix("./").unwrap_or(path).to_string()
+    path.strip_prefix("./").or_else(|| path.strip_prefix(".\\")).unwrap_or(path).to_string()
+}
+
+/// A Windows path to a computer on the internet, as in `\\203.0.113.5@80\share`.
+/// Ordinary shared folders do not count.
+fn is_remote_share(path: &str) -> bool {
+    let host = path.strip_prefix(r"\\").and_then(|rest| rest.split('\\').next());
+    host.is_some_and(|host| host.contains('@') || is_raw_address(host))
 }
 
 fn decode(name: &str, args: &[&str], mut input: Data) -> Data {

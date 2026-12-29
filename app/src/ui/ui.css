@@ -58,6 +58,8 @@ body {
 }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: start; cursor: default; }
 h1, h2, h3 { font-weight: 640; text-wrap: balance; }
+/* Focused by script so that it is read aloud. Nobody can act on it, so it needs no ring. */
+h1[tabindex="-1"] { outline: none; }
 p { text-wrap: pretty; }
 code, .mono { font-family: var(--mono); font-size: 0.9em; }
 

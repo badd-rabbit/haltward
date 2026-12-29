@@ -1,6 +1,8 @@
 # Haltward shell add-on for fish. Checks each line when it is entered, before it runs.
 status is-interactive; and not set -q __haltward_bin; or exit 0
-set -g __haltward_bin (path resolve (status dirname)/../../MacOS/haltward)
+set -g __haltward_bin (path resolve (status dirname)/../haltward)
+# Inside a Mac app the program has a folder of its own.
+test -x $__haltward_bin; or set -g __haltward_bin (path resolve (status dirname)/../../MacOS/haltward)
 
 # Runs before `execute`, which does nothing with an empty line.
 function __haltward_check

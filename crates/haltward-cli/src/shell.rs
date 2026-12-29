@@ -6,6 +6,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(windows)]
+pub const SCRIPTS: [(&str, &str); 1] = [("haltward.ps1", include_str!("../../../shell/haltward.ps1"))];
+#[cfg(unix)]
 pub const SCRIPTS: [(&str, &str); 3] = [
     ("haltward.zsh", include_str!("../../../shell/haltward.zsh")),
     ("haltward.bash", include_str!("../../../shell/haltward.bash")),
@@ -13,15 +16,30 @@ pub const SCRIPTS: [(&str, &str); 3] = [
 ];
 const MARK: &str = "# Added by Haltward. \"haltward shell off\" removes it.";
 
+/// What people have who never chose.
+#[cfg(unix)]
+const USUAL: &str = if cfg!(target_os = "macos") { "zsh" } else { "bash" };
+
 struct Shell {
     name: &'static str,
     /// The one new terminal windows start.
     is_main: bool,
     /// Files that get the line. Empty when this shell is not used here.
     profiles: Vec<PathBuf>,
+    /// This shell runs no scripts at all, not even the person's own.
+    #[cfg(windows)]
+    refuses: bool,
 }
 
 impl Shell {
+    #[cfg(windows)]
+    #[allow(clippy::unused_self)]
+    fn line(&self, scripts: &Path) -> String {
+        let script = scripts.join("haltward.ps1").to_string_lossy().replace('\'', "''");
+        format!("if (Test-Path -LiteralPath '{script}') {{ . '{script}' }} {MARK}")
+    }
+
+    #[cfg(unix)]
     fn line(&self, scripts: &Path) -> String {
         let script = scripts.join(format!("haltward.{}", self.name)).to_string_lossy().replace('\'', r"'\''");
         match self.name {
@@ -31,14 +49,45 @@ impl Shell {
     }
 
     fn is_on(&self) -> bool {
+        #[cfg(windows)]
+        if self.refuses {
+            return false;
+        }
         !self.profiles.is_empty() && self.profiles.iter().all(|profile| has_line(profile))
     }
 }
 
+/// Only PowerShell itself knows where its profile is, because people move their documents. The older one comes with
+/// Windows, and people can add the newer one beside it. `cmd` has no way to look at a line before it runs.
+#[cfg(windows)]
+fn shells() -> Result<Vec<Shell>, String> {
+    use haltward_platform::places::{program_files, tool};
+    let programs = [
+        ("Windows PowerShell", tool(r"WindowsPowerShell\v1.0\powershell.exe")),
+        ("PowerShell 7", program_files().join(r"PowerShell\7\pwsh.exe")),
+    ];
+    let found = programs.into_iter().enumerate().filter(|(_, (_, program))| program.is_file());
+    let shells: Vec<Shell> = found
+        .filter_map(|(at, (name, program))| {
+            const ASK: &str =
+                "[Console]::OutputEncoding = [Text.Encoding]::UTF8; $PROFILE.CurrentUserAllHosts; Get-ExecutionPolicy";
+            let output =
+                Command::new(program).args(["-NoProfile", "-NonInteractive", "-Command", ASK]).output().ok()?;
+            let said = String::from_utf8(output.stdout).ok()?;
+            let mut lines = said.trim_start_matches('\u{feff}').lines().map(str::trim);
+            let profile = PathBuf::from(lines.next()?);
+            let refuses = matches!(lines.next()?, "Restricted" | "AllSigned");
+            Some(Shell { name, is_main: at == 0, profiles: vec![profile.is_absolute().then_some(profile)?], refuses })
+        })
+        .collect();
+    if shells.is_empty() { Err("PowerShell was not found.".into()) } else { Ok(shells) }
+}
+
+#[cfg(unix)]
 fn shells() -> Result<Vec<Shell>, String> {
     let home = std::env::home_dir().filter(|home| home.is_absolute()).ok_or("Your home folder was not found.")?;
     let main = std::env::var("SHELL").unwrap_or_default();
-    let main = Path::new(&main).file_name().and_then(|name| name.to_str()).unwrap_or("zsh").to_string();
+    let main = Path::new(&main).file_name().and_then(|name| name.to_str()).unwrap_or(USUAL).to_string();
     Ok(["zsh", "bash", "fish"]
         .into_iter()
         .map(|name| {
@@ -55,7 +104,9 @@ fn shells() -> Result<Vec<Shell>, String> {
                 "fish" => profiles[0].ancestors().nth(2).is_some_and(Path::exists),
                 _ => profiles.iter().any(|profile| profile.exists()),
             };
-            if !is_main && !is_used {
+            // Other programs leave settings for shells that are not there.
+            let is_there = is_installed(name) || profiles.iter().any(|profile| has_line(profile));
+            if !is_main && !(is_used && is_there) {
                 profiles.clear();
             }
             Shell { name, is_main, profiles }
@@ -63,7 +114,16 @@ fn shells() -> Result<Vec<Shell>, String> {
         .collect())
 }
 
+/// The window does not inherit the search path of a terminal, so the usual folders count as well.
+#[cfg(unix)]
+fn is_installed(shell: &str) -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let usual = ["/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from);
+    std::env::split_paths(&path).chain(usual).any(|folder| folder.join(shell).is_file())
+}
+
 /// People can move their zsh settings in `.zshenv`. Only zsh itself knows, and the window does not inherit it.
+#[cfg(unix)]
 fn zsh_folder(home: &Path) -> PathBuf {
     let set = std::env::var("ZDOTDIR").ok().or_else(|| {
         let output = Command::new("/bin/zsh").args(["-c", "print -rn -- $ZDOTDIR"]).output().ok()?;
@@ -73,6 +133,7 @@ fn zsh_folder(home: &Path) -> PathBuf {
 }
 
 /// A sign-in bash reads only the first of three files. Terminal starts that kind, editors often the other.
+#[cfg(target_os = "macos")]
 fn bash_profiles(home: &Path) -> Vec<PathBuf> {
     let first =
         [".bash_profile", ".bash_login", ".profile"].map(|name| home.join(name)).into_iter().find(|p| p.exists());
@@ -81,10 +142,23 @@ fn bash_profiles(home: &Path) -> Vec<PathBuf> {
     profiles
 }
 
+/// Terminals on Linux start the other kind, and sign-in files there load this one. They must stay as they are,
+/// because the desktop itself reads them when someone signs in.
+#[cfg(target_os = "linux")]
+fn bash_profiles(home: &Path) -> Vec<PathBuf> {
+    vec![home.join(".bashrc")]
+}
+
 /// The scripts next to the installed program.
 fn scripts() -> Result<PathBuf, String> {
-    let here = std::env::current_exe().and_then(|here| here.canonicalize()).map_err(|e| e.to_string())?;
+    let here = std::env::current_exe().map_err(|e| e.to_string())?;
+    // Windows would add a prefix that PowerShell does not trust.
+    #[cfg(unix)]
+    let here = here.canonicalize().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
     let folder = here.ancestors().nth(2).map(|contents| contents.join("Resources/shell"));
+    #[cfg(not(target_os = "macos"))]
+    let folder = here.parent().map(|home| home.join("shell"));
     folder.filter(|folder| folder.is_dir()).ok_or_else(|| "Install Haltward first, then try again.".into())
 }
 
@@ -103,6 +177,13 @@ pub fn on() -> Result<u8, String> {
     not_as_root()?;
     let (scripts, mut is_main_on) = (scripts()?, false);
     for shell in shells()?.iter().filter(|shell| !shell.profiles.is_empty()) {
+        #[cfg(windows)]
+        if shell.refuses {
+            println!("{}: not changed, because it runs no scripts on this computer.", shell.name);
+            println!("  To allow your own scripts, run this in {}, then try again:", shell.name);
+            println!("  Set-ExecutionPolicy -Scope CurrentUser RemoteSigned");
+            continue;
+        }
         let line = shell.line(&scripts);
         let mut is_done = true;
         for profile in &shell.profiles {
@@ -140,8 +221,17 @@ pub fn off() -> Result<u8, String> {
     Ok(0)
 }
 
+/// After Haltward was removed. The line would find no script and do nothing, so a failure needs no words.
+#[cfg(windows)]
+pub fn forget() {
+    for profile in shells().iter().flatten().flat_map(|shell| &shell.profiles) {
+        let _ = take_out(profile);
+    }
+}
+
+/// On Windows an administrator is still the same person, with the same profile.
 fn not_as_root() -> Result<(), String> {
-    if crate::install::is_root() {
+    if cfg!(unix) && crate::install::is_root() {
         return Err("Run this without sudo. It changes only your own terminal.".into());
     }
     Ok(())
@@ -163,6 +253,10 @@ fn add(profile: &Path, line: &str) -> io::Result<()> {
     if let Some(folder) = profile.parent() {
         fs::create_dir_all(folder)?;
     }
+    // Older PowerShells write two bytes for each letter, and a plain line would damage the rest.
+    if fs::read(profile).is_ok_and(|text| text.starts_with(&[0xFF, 0xFE]) || text.starts_with(&[0xFE, 0xFF])) {
+        return Err(io::Error::other("it is saved as UTF-16"));
+    }
     let ends_open = fs::read(profile).is_ok_and(|text| text.last().is_some_and(|last| *last != b'\n'));
     let mut file = OpenOptions::new().append(true).create(true).open(profile)?;
     file.write_all(format!("{}{line}\n", if ends_open { "\n" } else { "" }).as_bytes())
@@ -178,7 +272,7 @@ fn take_out(profile: &Path) -> io::Result<()> {
     let rest: Vec<u8> =
         text.split_inclusive(|b| *b == b'\n').filter(|line| !is_ours(line)).flatten().copied().collect();
     // Our own file, not theirs.
-    if rest.is_empty() && profile.ends_with("conf.d/haltward.fish") {
+    if rest.is_empty() && (cfg!(windows) || profile.ends_with("conf.d/haltward.fish")) {
         return fs::remove_file(profile);
     }
     // Someone who made it read-only wants it left alone.
@@ -194,4 +288,15 @@ fn take_out(profile: &Path) -> io::Result<()> {
         let _ = fs::remove_file(&fresh);
     }
     result
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_shells_that_are_there_count_as_installed() {
+        assert!(is_installed("sh"));
+        assert!(!is_installed("no-such-shell"));
+    }
 }

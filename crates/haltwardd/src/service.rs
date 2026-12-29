@@ -1,26 +1,28 @@
+use crate::door::Door;
 use crate::files::{Access, Folders, real};
+#[cfg(target_os = "macos")]
 use crate::helpers::Helpers;
 use crate::history::History;
 use crate::links::Links;
-use crate::quarantine::{Quarantine, open_path};
+use crate::quarantine::{Quarantine, open_path, private_folder};
 use crate::seen::{Key, Seen};
 use crate::threats::{Source, Threats};
-use crate::{lock, messages, seen, server};
+use crate::{lock, messages, seen, server, system};
 use haltward_engine::{Checker, DomainList, Engine, Report, Verdict, analyze_command, analyze_program};
 use haltward_ipc::{Event, Guard, GuardState, Request, Response, Status, Switch};
 use haltward_platform::{ProcessEvent, ProcessWatcher, StopError, stop};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, DirBuilder, File};
+use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const LOOK_EVERY: Duration = Duration::from_millis(25);
+/// One look costs far less on Linux and Windows, so it can look more often.
+const LOOK_EVERY: Duration = Duration::from_millis(if cfg!(target_os = "macos") { 25 } else { 15 });
 /// The same uncertain thing is mentioned once in this time.
 const REPEAT_UNSURE: Duration = Duration::from_secs(600);
 const REPEAT_DANGEROUS: Duration = Duration::from_secs(60);
@@ -43,29 +45,27 @@ pub struct Config {
     pub threats: Source,
     /// For tests: only judge programs started by this one, so real programs are never touched.
     pub only_under: Option<u32>,
+    /// Windows asks its services to stop in its own way, instead of with a signal.
+    pub stop: Option<Stop>,
+}
+
+pub struct Stop {
+    pub asked: Receiver<()>,
+    /// Called once everything is back in order. The program ends right after.
+    pub done: Box<dyn FnOnce() + Send>,
 }
 
 impl Config {
     pub fn installed() -> Self {
-        let mut folders: Vec<PathBuf> =
-            ["/Library/LaunchAgents", "/Library/LaunchDaemons", "/Users/Shared", "/private/tmp"]
-                .map(PathBuf::from)
-                .into();
-        for home in fs::read_dir("/Users").into_iter().flatten().flatten() {
-            let name = home.file_name();
-            if name != "Shared" && !name.to_string_lossy().starts_with('.') && home.path().is_dir() {
-                // macOS keeps Downloads and Desktop private, even from root. The helper in each account checks those.
-                folders.push(home.path().join("Library/LaunchAgents"));
-            }
-        }
         Self {
-            data: "/Library/Application Support/Haltward/data".into(),
+            data: system::data(),
             socket: haltward_ipc::SOCKET.into(),
-            folders,
-            expects_helper: true,
+            folders: system::folders(),
+            expects_helper: cfg!(target_os = "macos"),
             links: Some(Links::installed()),
             threats: Source::installed(),
             only_under: None,
+            stop: None,
         }
     }
 }
@@ -103,7 +103,9 @@ pub struct Service {
     pub links: Mutex<Guard>,
     links_thread: Mutex<Option<std::thread::Thread>>,
     pub quarantine: Quarantine,
+    #[cfg(target_os = "macos")]
     pub helpers: Mutex<Helpers>,
+    #[cfg(target_os = "macos")]
     pub expects_helper: bool,
     history: Mutex<History>,
     allowed: Mutex<Vec<Allowed>>,
@@ -118,7 +120,11 @@ pub struct Service {
 /// Runs the service until the computer stops it.
 pub fn run(config: Config) -> Result<(), String> {
     let say = |error: io::Error| error.to_string();
-    DirBuilder::new().recursive(true).mode(0o700).create(&config.data).map_err(say)?;
+    private_folder().recursive(true).create(&config.data).map_err(say)?;
+    #[cfg(windows)]
+    if config.data == system::data() {
+        system::protect(&config.data).map_err(say)?;
+    }
     let quarantine = Quarantine::open(&config.data.join("quarantine")).map_err(say)?;
     let guard = |name: &str| {
         Mutex::new(Guard { name: name.into(), state: GuardState::Failed, detail: "It has not started yet.".into() })
@@ -145,7 +151,9 @@ pub fn run(config: Config) -> Result<(), String> {
         commands: guard("Commands"),
         files: guard("Files"),
         data: config.data,
+        #[cfg(target_os = "macos")]
         helpers: Mutex::default(),
+        #[cfg(target_os = "macos")]
         expects_helper: config.expects_helper,
         quarantine,
     });
@@ -155,7 +163,7 @@ pub fn run(config: Config) -> Result<(), String> {
             Guard { name: "Links".into(), state: GuardState::Paused, detail: "Not part of this test.".into() };
     }
 
-    let listener = server::listen(&config.socket).map_err(say)?;
+    let listener = Door::open(&config.socket).map_err(say)?;
     let leave = {
         let (service, links) = (Arc::clone(&service), config.links.clone());
         move || {
@@ -168,18 +176,30 @@ pub fn run(config: Config) -> Result<(), String> {
         }
     };
     let on_stop = leave.clone();
-    ctrlc::set_handler(move || {
-        on_stop();
-        std::process::exit(0);
-    })
-    .map_err(|e| e.to_string())?;
+    match config.stop {
+        None => ctrlc::set_handler(move || {
+            on_stop();
+            std::process::exit(0);
+        })
+        .map_err(|e| e.to_string())?,
+        Some(Stop { asked, done }) => {
+            let wait = move || {
+                if asked.recv().is_ok() {
+                    on_stop();
+                    done();
+                    std::process::exit(0);
+                }
+            };
+            std::thread::Builder::new().spawn(wait).map_err(say)?;
+        }
+    }
     let commands = Arc::clone(&service);
     let start = |name: &str, work: Box<dyn FnOnce() + Send>| {
         let leave = leave.clone();
         std::thread::Builder::new()
             .name(name.into())
             .spawn(move || {
-                // A guard that fails must not fail silently. End the service, and launchd starts a fresh one.
+                // A guard that fails must not fail silently. End the service, and the system starts a fresh one.
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
                 eprintln!("A guard stopped unexpectedly. Restarting.");
                 leave();
@@ -217,9 +237,9 @@ impl Service {
             Request::History { limit } => Response::History(lock(&self.history).recent(limit.min(MOST_HISTORY), user)),
             Request::Quarantine => Response::Quarantine(self.quarantine.list(user)),
             // These weaken protection. Restoring also trusts the file from then on. Malware running as this
-            // user must not be able to ask for it, so it takes the account the service runs as: root.
+            // user must not be able to ask for it, so it takes the administrator, or whoever runs a test copy.
             Request::Restore { .. } | Request::Switch { .. } | Request::AllowSite { .. }
-                if user != rustix::process::geteuid().as_raw() =>
+                if user != 0 && user != system::me() =>
             {
                 Response::Error("That needs an administrator password.".into())
             }
@@ -265,6 +285,7 @@ impl Service {
                 Response::Done(format!("{site} will not be blocked again."))
             }
             Request::Restore { id } => {
+                #[cfg(target_os = "macos")]
                 if let Some((held, file)) = self.quarantine.open_copy(&id) {
                     return self.restore_by_helper(held, file);
                 }
@@ -307,6 +328,7 @@ impl Service {
         }
     }
 
+    #[cfg(target_os = "macos")]
     pub fn allow_file(&self, file: Allowed) {
         let mut allowed = lock(&self.allowed);
         allowed.push(file);
@@ -334,18 +356,30 @@ impl Service {
     }
 
     /// Checks an open file, unless it passed before in this very state. Returns nothing when there is no more to do.
-    pub fn check(&self, engine: &Arc<Engine>, checker: &mut Checker<'_>, file: &File) -> Option<Report> {
-        let key = || file.metadata().ok().map(|info| Key::of(&info));
+    /// `must_read` is for files that may have changed without looking different.
+    pub fn check(
+        &self,
+        engine: &Arc<Engine>,
+        checker: &mut Checker<'_>,
+        file: &File,
+        #[cfg(windows)] path: &Path,
+        must_read: bool,
+    ) -> Option<Report> {
+        let key = || Key::of(file).ok();
         let before = key()?;
         // While a new list takes over, one more file may still be checked with the old one.
         let is_current = self.threats.is_current(engine);
         if is_current
+            && !must_read
             && let Some(start) = lock(&self.seen).find(engine.rules_id(), before)
             && !engine.may_know(start)
         {
             return None;
         }
+        #[cfg(unix)]
         let report = checker.scan_open(file).ok()?;
+        #[cfg(windows)]
+        let report = checker.scan_open(file, path).ok()?;
         if !report.findings.is_empty() {
             return Some(report);
         }
@@ -393,7 +427,7 @@ impl Service {
         let mut watcher = match ProcessWatcher::new() {
             Ok(watcher) => watcher,
             Err(error) => {
-                // Leaving ends the service, and launchd tries again.
+                // Leaving ends the service, and the system tries again.
                 eprintln!("{error}");
                 return;
             }
@@ -440,7 +474,14 @@ impl Service {
         });
         let programs = if joined { pipeline } else { vec![event.clone()] };
         let command = programs.iter().map(|p| p.argv.join(" ")).collect::<Vec<_>>().join(" | ");
+        if report.verdict() == Verdict::Clear {
+            return;
+        }
+        #[cfg(unix)]
         let user = person(event.user);
+        // Finding out takes a moment on Windows, so only do it now.
+        #[cfg(windows)]
+        let user = person(haltward_platform::person_running(event.pid));
         match report.verdict() {
             Verdict::Clear => {}
             Verdict::Unsure => {
@@ -472,6 +513,8 @@ impl Service {
     }
 
     fn guard_files(&self, folders: Vec<PathBuf>) {
+        #[cfg(windows)]
+        let follows_people = self.data == system::data();
         let mut folders = match Folders::new(folders, Some(self.quarantine.folder().to_path_buf())) {
             Ok(folders) => folders,
             Err(error) => {
@@ -498,13 +541,18 @@ impl Service {
                     folders.check_again();
                 }
                 if let Some(path) = folders.next() {
-                    self.check_shared_file(&engine, &mut checker, &path);
+                    self.check_shared_file(&engine, &mut checker, &path, folders.must_read());
                 } else {
                     self.show_access(folders.access());
                 }
                 if checked_helper.elapsed() >= CHECK_HELPER {
                     checked_helper = Instant::now();
+                    #[cfg(target_os = "macos")]
                     self.keep_helper_running();
+                    #[cfg(windows)]
+                    if follows_people {
+                        folders.replace(system::folders());
+                    }
                 }
                 if saved.elapsed() >= SAVE_SEEN {
                     saved = Instant::now();
@@ -515,12 +563,22 @@ impl Service {
         }
     }
 
-    fn check_shared_file(&self, engine: &Arc<Engine>, checker: &mut Checker<'_>, path: &Path) {
+    fn check_shared_file(&self, engine: &Arc<Engine>, checker: &mut Checker<'_>, path: &Path, must_read: bool) {
         let real = real(path);
         // Already gone, or not an ordinary file.
         let Some(file) = real.as_deref().and_then(|path| open_path(path).ok()) else { return };
-        let Some(report) = self.check(engine, checker, &file) else { return };
-        let user = person(file.metadata().ok().map(|info| info.uid()));
+        #[cfg(unix)]
+        let (report, owner) = {
+            use std::os::unix::fs::MetadataExt;
+            (self.check(engine, checker, &file, must_read), file.metadata().ok().map(|info| info.uid()))
+        };
+        // Windows often names a group as the owner, so tell the person at the screen.
+        #[cfg(windows)]
+        let (report, owner) = (self.check(engine, checker, &file, path, must_read), None);
+        let Some(report) = report else { return };
+        let user = person(owner);
+        // Windows cannot take away a file that is open here.
+        drop(file);
         self.judge_file(path, real.as_deref(), &report, user, |fingerprint| {
             let held = self.quarantine.hold(path, fingerprint, messages::reason(&report));
             // A file that has gone by itself needs no message.
@@ -531,10 +589,16 @@ impl Service {
     fn show_access(&self, access: &Access) {
         let mut guard = lock(&self.files);
         (guard.state, guard.detail) = if access.refused.is_empty() {
-            (GuardState::On, format!("Watching {} folders for new files.", access.watching.len()))
+            (
+                GuardState::On,
+                match access.watching.len() {
+                    1 => "Watching 1 folder for new files.".into(),
+                    count => format!("Watching {count} folders for new files."),
+                },
+            )
         } else {
             let refused: Vec<String> = access.refused.iter().map(|p| p.display().to_string()).collect();
-            (GuardState::NeedsPermission, format!("macOS does not let Haltward look in: {}.", refused.join(", ")))
+            (GuardState::NeedsPermission, format!("{} {}.", system::REFUSED, refused.join(", ")))
         };
     }
 
@@ -576,6 +640,6 @@ impl Service {
 pub fn person(user: Option<u32>) -> u32 {
     match user {
         Some(user) if user != 0 => user,
-        _ => fs::metadata("/dev/console").map_or(0, |m| m.uid()),
+        _ => system::person_at_the_screen(),
     }
 }

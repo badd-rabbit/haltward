@@ -268,6 +268,10 @@ impl Engine {
 }
 
 impl Checker<'_> {
+    pub fn scan_file(&mut self, path: &Path) -> Result<Report, ScanError> {
+        self.engine.scan_with(&mut self.scanner, path)
+    }
+
     /// Checks a file that is already open, for example by someone else because only they may.
     #[cfg(unix)]
     pub fn scan_open(&mut self, file: &File) -> Result<Report, ScanError> {
@@ -276,6 +280,15 @@ impl Checker<'_> {
         again.rewind().map_err(unreadable)?;
         let path = format!("/dev/fd/{}", again.as_raw_fd());
         self.engine.scan_opened(&mut self.scanner, again, Path::new(&path))
+    }
+
+    /// Checks a file that is already open. Windows cannot name an open file, so a very large one is partly read
+    /// again from `path`. The fingerprint always comes from the open file.
+    #[cfg(windows)]
+    pub fn scan_open(&mut self, file: &File, path: &Path) -> Result<Report, ScanError> {
+        let mut again = file.try_clone().map_err(unreadable)?;
+        again.rewind().map_err(unreadable)?;
+        self.engine.scan_opened(&mut self.scanner, again, path)
     }
 }
 

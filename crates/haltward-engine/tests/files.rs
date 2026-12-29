@@ -125,7 +125,7 @@ fn an_open_file_is_checked_from_its_start_whatever_its_size() {
         fs::write(&path, &bytes).unwrap();
         let mut file = fs::File::open(&path).unwrap();
         file.seek(SeekFrom::End(0)).unwrap();
-        let (open, named) = (checker.scan_open(&file).unwrap(), engine.scan_file(&path).unwrap());
+        let (open, named) = (checker.scan_open(&file).unwrap(), checker.scan_file(&path).unwrap());
         assert_eq!(open.findings[0].rule, "mark", "{size}");
         assert_eq!(open.fingerprint, named.fingerprint);
     }

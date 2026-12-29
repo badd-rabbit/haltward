@@ -8,6 +8,8 @@
 | Windows | [SignPath Foundation](https://signpath.org/terms), if it accepts the project | Possible SmartScreen warning before that |
 | Linux | Signed packages | Nothing |
 
+`haltward --package FILE` writes the Linux package from the programs next to it. It holds the window and the threat list only if those were built or copied there first.
+
 Do not use ad-hoc signing on macOS: each build gets a new identity, so permissions are lost on update.
 
 Losing the update key or the macOS certificate would break updates for everyone, so both need a safe backup held by the owner.

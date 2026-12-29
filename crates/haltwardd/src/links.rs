@@ -76,7 +76,13 @@ impl Links {
 
 /// True when someone put the app in the Trash instead of uninstalling it.
 fn was_deleted() -> bool {
-    let gone = || std::env::current_exe().is_ok_and(|program| !program.exists());
+    let gone = || {
+        std::env::current_exe().is_ok_and(|program| {
+            // Linux adds this when the file was replaced, which every update does.
+            let program = program.to_string_lossy();
+            !Path::new(program.strip_suffix(" (deleted)").unwrap_or(&program)).exists()
+        })
+    };
     // Ask twice, in case a new version is being moved into place.
     gone() && {
         std::thread::sleep(Duration::from_secs(1));
@@ -86,6 +92,7 @@ fn was_deleted() -> bool {
 
 /// Removes what a deleted app leaves behind, so nothing fails to start at every restart. Never returns
 /// when it works, because the last step ends this program. The installer creates these paths.
+#[cfg(target_os = "macos")]
 fn finish_removal() {
     let launchctl = |target: &str| {
         let _ = std::process::Command::new("/bin/launchctl").args(["bootout", target]).output();
@@ -111,6 +118,18 @@ fn finish_removal() {
     }
     launchctl("system/org.haltward.watchdog");
 }
+
+/// The package manager knows the remaining files. Here it is enough that nothing starts again.
+#[cfg(target_os = "linux")]
+fn finish_removal() {
+    for unit in ["haltward.service", "haltward-watchdog.service"] {
+        let _ = std::process::Command::new("/usr/bin/systemctl").args(["disable", "--now", unit]).output();
+    }
+}
+
+/// Windows does not let anyone delete a program that runs, so there is nothing to finish.
+#[cfg(windows)]
+fn finish_removal() {}
 
 impl Service {
     pub fn guard_links(self: &Arc<Self>, links: &Links) {
@@ -138,7 +157,7 @@ impl Service {
                 }
                 match &resolver {
                     None => {
-                        self.step_aside(&takeover, "Another app on this Mac already handles website lookups.");
+                        self.step_aside(&takeover, "Another app on this computer already handles website lookups.");
                         STEP_ASIDE
                     }
                     Some(running) if running.health() == Health::Failing => {
@@ -168,11 +187,14 @@ impl Service {
             Ok(State::Offline) => (GuardState::On, "Waiting for a connection.".into()),
             Ok(State::Vpn) => (GuardState::Paused, "Your VPN handles website lookups right now.".into()),
             Ok(State::OtherResolver) => {
-                (GuardState::Paused, "Another app on this Mac already handles website lookups.".into())
+                (GuardState::Paused, "Another app on this computer already handles website lookups.".into())
             }
             Ok(State::NoAnswer) => (GuardState::Paused, NO_ANSWER.into()),
             Ok(State::Contested) => {
                 (GuardState::Paused, "Another app keeps changing the DNS settings, so Haltward left them alone.".into())
+            }
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => {
+                return self.step_aside(takeover, &error.to_string());
             }
             Err(error) => (GuardState::Failed, format!("The DNS settings could not be changed. {error}")),
         };

@@ -27,9 +27,15 @@ pub struct Source {
     pub bundled: PathBuf,
 }
 
+/// Seen from the folder of the service.
+#[cfg(target_os = "macos")]
+const BUNDLED: &str = "../Resources/threats.pack";
+#[cfg(any(target_os = "linux", windows))]
+const BUNDLED: &str = "threats.pack";
+
 impl Source {
     pub fn installed() -> Self {
-        let beside = std::env::current_exe().unwrap_or_default().with_file_name("../Resources/threats.pack");
+        let beside = std::env::current_exe().unwrap_or_default().with_file_name(BUNDLED);
         Self {
             key: haltward_pack::parse_key(PUBLIC_KEY).unwrap_or_default(),
             link: Some(LINK.trim()).filter(|l| !l.is_empty()).map(Into::into),
@@ -55,6 +61,16 @@ struct Loaded {
     number: u64,
     sites: usize,
     fingerprints: usize,
+}
+
+#[cfg(unix)]
+fn curl() -> PathBuf {
+    "/usr/bin/curl".into()
+}
+
+#[cfg(windows)]
+fn curl() -> PathBuf {
+    crate::system::tool("curl.exe")
 }
 
 /// Everything the built-in checks and a threat list recognise in files.
@@ -170,7 +186,7 @@ impl Threats {
     fn download(&self, link: &str) -> Result<(), String> {
         let part = self.downloaded.with_extension("part");
         // Only fetches. The signature, not the connection, decides whether the file is trusted.
-        let output = Command::new("/usr/bin/curl")
+        let output = Command::new(curl())
             .args(["-q", "--proto", if link.starts_with("http://127.0.0.1:") { "=http" } else { "=https" }, "-fsSL"])
             .args(["--user-agent", "haltward", "--max-time", "300", "--max-filesize", &MOST_PACKED.to_string(), "-o"])
             .arg(&part)

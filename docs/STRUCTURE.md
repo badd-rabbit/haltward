@@ -1,24 +1,24 @@
 # Structure
 
-**Purpose:** which folder owns what. **Status:** matches the code on 2026-12-28. **Related:** [architecture](ARCHITECTURE.md)
+**Purpose:** which folder owns what. **Status:** matches the code on 2026-12-29. **Related:** [architecture](ARCHITECTURE.md)
 
 | Path | Owns | State |
 |---|---|---|
 | `crates/haltward-engine` | Verdicts. `command.rs` rules, `shell.rs` command splitting, `file.rs` scanning, `lists.rs` hashes and domains, `redact.rs` secrets | Exists |
-| `crates/haltward-platform` | Everything that differs between systems. `process.rs` finds new programs, `stop.rs` ends them, `dns.rs` reads and changes macOS DNS settings | Exists |
-| `crates/haltward-cli` | The `haltward` command. `service.rs` talks to the service, `install.rs` adds and removes it, `shell.rs` turns the shell add-on on and off | Exists |
+| `crates/haltward-platform` | Everything that differs between systems. `process.rs` finds new programs, `stop.rs` ends them, `dns_macos.rs`, `dns_linux.rs` and `dns_windows.rs` read and change DNS settings. On Windows `stop_windows.rs` ends programs, `people.rs` knows whose they are, and `places.rs` knows where Windows keeps things | Exists |
+| `crates/haltward-cli` | The `haltward` command. `service.rs` talks to the service, `install.rs` adds and removes it, with `install_macos.rs` for the apps `install_linux.rs` for the package and `install_windows.rs` for the services, `notifier.rs` and `toast.rs` show notifications on Windows, `shell.rs` turns the shell add-on on and off | Exists |
 | `rules/yara` | Built-in file rules | Exists |
 | `scripts/check_docs.py` | Keeps these pages consistent | Exists |
 | `spikes` | Throwaway risk checks, never shipped | Exists |
-| `crates/haltwardd` | Background service. `service.rs` decides and acts, `files.rs` watches folders, `helper.rs` runs in each person's account, `helpers.rs` is the service's side of it, `handover.rs` passes open files between them, `links.rs` runs the DNS guard, `threats.rs` loads the threat list, `quarantine.rs`, `seen.rs` remembers files that passed, `history.rs`, `server.rs`, `messages.rs` | Exists, macOS |
+| `crates/haltwardd` | Background service. `service.rs` decides and acts, `files.rs` watches folders, `helper.rs` runs in each person's account, `helpers.rs` is the service's side of it, `handover.rs` passes open files between them, `links.rs` runs the DNS guard, `threats.rs` loads the threat list, `quarantine.rs`, `seen.rs` remembers files that passed, `history.rs`, `server.rs`, `messages.rs`. `door_unix.rs` and `door_windows.rs` let others talk to it and know who they are. `system_macos.rs`, `system_linux.rs` and `system_windows.rs` know the folders and who is at the screen. `quarantine_unix.rs` and `quarantine_windows.rs` move the files. The helper parts are macOS only, and `helpers_none.rs` stands in for them elsewhere. `bin_windows.rs` is how Windows starts it | Exists |
 | `crates/haltward-ipc` | Messages between the service and everything else | Exists |
 | `crates/haltward-dns` | Local resolver, and taking over and restoring DNS settings | Exists |
 | `crates/haltward-pack` | Threat list format and signature. Its program builds the list | Exists |
 | `rules/threat-pack.pub`, `threat-pack.url` | Public key and home of the threat list | Exists |
 | `app/src` | The window: `ui` has the design system, `screens` the pages, `bridge.ts` everything it can ask for, `demo-bridge.ts` pretend data | Exists |
-| `app/src-tauri` | Go-between with its own Cargo workspace: `ask.rs` guard messages, `admin.rs` password question, `scan.rs`, `terminal.rs` shell add-on, `tray.rs`, `choices.rs` | Exists, macOS |
+| `app/src-tauri` | Go-between with its own Cargo workspace: `ask.rs` guard messages, `admin.rs` password question, `scan.rs`, `terminal.rs` shell add-on, `tray.rs`, `choices.rs` | Exists |
 | `scripts/make-icons.swift` | Draws the app and menu bar icons | Exists |
-| `shell` | Shell add-ons for zsh, bash and fish. They are built into `haltward` and copied out when installing | Exists, macOS |
-| `scripts/haltward.sh`, `haltward.ps1` | Download scripts | Phase 8 |
+| `shell` | Shell add-ons for zsh, bash, fish and PowerShell. They are built into `haltward` and copied out when installing | Exists |
+| `scripts/haltward.sh`, `scripts/haltward.ps1` | Download scripts | Phase 8 |
 
 The engine never kills, moves or changes anything. That keeps it easy to test and safe to reuse.

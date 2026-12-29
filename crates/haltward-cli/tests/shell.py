@@ -1,6 +1,6 @@
 """Drives every installed shell in a real terminal, with the add-on turned on by an installed copy of `haltward`.
 
-Usage: shell.py HALTWARD    where HALTWARD is .../Haltward.app/Contents/MacOS/haltward
+Usage: shell.py HALTWARD    where HALTWARD is .../Haltward.app/Contents/MacOS/haltward, or .../lib/haltward/haltward
 The pretend attack is harmless: it writes a mark and leaves before the part that looks dangerous.
 """
 import os, pty, re, select, shutil, signal, subprocess, sys, tempfile, time
@@ -8,6 +8,7 @@ from multiprocessing import Pool
 from pathlib import Path
 
 HALTWARD = sys.argv[1] if len(sys.argv) > 1 else ""
+MAC = sys.platform == "darwin"
 
 
 class Terminal:
@@ -77,7 +78,7 @@ def run(job, home, problems):
     name, program, args, bracketed = job
     env = {"HOME": home, "SHELL": program, "TERM": "xterm-256color", "PS1": "$ ", "LANG": "en_US.UTF-8", "PATH": "/usr/bin:/bin",
            "HALTWARD_SOCKET": f"{home}/none", "BASH_SILENCE_DEPRECATION_WARNING": "1"}
-    profile = {"zsh": ".zshrc", "fish": ".config/fish/conf.d/haltward.fish"}.get(name, ".bash_profile")
+    profile = {"zsh": ".zshrc", "fish": ".config/fish/conf.d/haltward.fish"}.get(name, ".bash_profile" if MAC else ".bashrc")
     before = {"zsh": "PS1='$ '\nexport MINE=1", "fish": ""}.get(name, "PS1='$ '; HISTCONTROL=ignoreboth\nPROMPT_COMMAND='MINE=1;'")
     if name != "fish":
         Path(home, profile).write_text(before)
@@ -154,11 +155,11 @@ def run(job, home, problems):
     terminal.close()
 
     # If the program is gone, the terminal still works.
-    app = Path(HALTWARD).resolve().parents[1]
+    scripts = Path(HALTWARD).resolve().parents[1] / "Resources/shell" if MAC else Path(HALTWARD).resolve().parent / "shell"
     copy = Path(home, "gone.app/Contents/Resources/shell")
-    shutil.copytree(app / "Resources/shell", copy)
+    shutil.copytree(scripts, copy)
     text = Path(home, profile).read_text()
-    Path(home, profile).write_text(text.replace(str(app / "Resources/shell"), str(copy)))
+    Path(home, profile).write_text(text.replace(str(scripts), str(copy)))
     terminal = Terminal([program, *args], env)
     terminal.fish = name == "fish"
     want("without the program, the shell works", terminal.settle() and "No such file" not in terminal.out)
@@ -178,6 +179,10 @@ if __name__ == "__main__":
         ("bash 3.2", "/bin/bash", ["--login", "-i"], False),
         ("newer bash", shutil.which("bash", path=brew), ["--login", "-i"], True),
         ("fish", shutil.which("fish", path=brew), ["-i"], True),
+    ] if MAC else [
+        ("bash", shutil.which("bash"), ["-i"], True),
+        ("zsh", shutil.which("zsh"), ["-i"], True),
+        ("fish", shutil.which("fish"), ["-i"], True),
     ]
     found = [job for job in jobs if job[1]]
     failed = False

@@ -110,17 +110,6 @@ fn the_shell_check_is_quiet_quick_and_never_waits_for_long() {
     assert!(started.elapsed() < std::time::Duration::from_secs(2));
 }
 
-#[cfg(not(target_os = "macos"))]
-#[test]
-fn unfinished_features_say_so() {
-    for flag in ["--install", "--uninstall"] {
-        let output = haltward(&[flag]).output().unwrap();
-        assert_eq!(output.status.code(), Some(2));
-        assert!(text(&output).contains("not ready on this system yet"));
-    }
-}
-
-#[cfg(target_os = "macos")]
 #[test]
 fn status_is_honest_when_nothing_is_running() {
     let status = haltward(&["status"]).env("HALTWARD_SOCKET", "/nonexistent/socket").output().unwrap();
@@ -290,7 +279,88 @@ fn installing_lays_out_valid_files_and_uninstalling_removes_them() {
     assert!(!base.exists());
 }
 
-#[cfg(target_os = "macos")]
+/// Builds the real package, but never installs it.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_package_holds_valid_files_that_only_the_administrator_can_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let build = dir.path().join("build");
+    fs::create_dir_all(&build).unwrap();
+    // The installer only copies these, so any program can stand in for them.
+    for name in ["haltward", "haltwardd", "haltward-window"] {
+        fs::copy(env!("CARGO_BIN_EXE_haltward"), build.join(name)).unwrap();
+    }
+    fs::write(build.join("threats.pack"), "x").unwrap();
+    let file = dir.path().join("haltward.deb");
+    let run = |program: &str, args: &[&str]| {
+        let output = Command::new(program).args(args).output().unwrap();
+        assert!(output.status.success(), "{program} {args:?}: {}", text(&output));
+        text(&output)
+    };
+    // Someone's own default permissions must not end up in the package.
+    let make = format!("umask 077; '{}' --package '{}'", build.join("haltward").display(), file.display());
+    run("/bin/sh", &["-c", &make]);
+    let file = file.to_str().unwrap();
+    let list = run("dpkg-deb", &["--contents", file]);
+    for line in list.lines() {
+        let mode = line.split_whitespace().next().unwrap();
+        assert!(line.contains("root/root"), "{line}");
+        assert!(mode.starts_with('l') || (&mode[5..6] != "w" && &mode[8..9] != "w" && &mode[7..8] == "r"), "{line}");
+    }
+    for place in ["lib/haltward/haltwardd", "lib/haltward/threats.pack", "bin/haltward -> ../lib/haltward/haltward"] {
+        assert!(list.contains(&format!("./usr/{place}")), "{place} is missing from\n{list}");
+    }
+
+    let root = dir.path().join("content");
+    let root = root.to_str().unwrap();
+    run("dpkg-deb", &["--raw-extract", file, root]);
+    for script in ["postinst", "prerm", "postrm"] {
+        run("/bin/sh", &["-n", &format!("{root}/DEBIAN/{script}")]);
+    }
+    let control = fs::read_to_string(format!("{root}/DEBIAN/control")).unwrap();
+    assert!(control.contains("libwebkit2gtk"), "the window needs it: {control}");
+    let guard = fs::read_to_string(format!("{root}/usr/lib/systemd/system/haltward.service")).unwrap();
+    // Ordered after it, stopping hangs: each service waits for the other.
+    assert!(!guard.contains("systemd-resolved"), "{guard}");
+    assert!(guard.contains("ExecStopPost=-/usr/lib/haltward/haltwardd restore-dns"));
+    let units = ["haltward.service", "haltward-watchdog.service"].map(|unit| format!("usr/lib/systemd/system/{unit}"));
+    let checked = Command::new("systemd-analyze").args(["verify", "--man=no", "--root", root]).args(&units).output();
+    if let Ok(output) = checked {
+        let said = text(&output);
+        assert!(!said.contains("Unknown") && !said.contains("Failed to parse"), "{said}");
+    }
+    if std::path::Path::new("/usr/bin/desktop-file-validate").exists() {
+        run("desktop-file-validate", &[&format!("{root}/usr/share/applications/org.haltward.window.desktop")]);
+    }
+}
+
+/// The part that runs when the package goes: quarantined files stay, everything else is deleted.
+#[cfg(target_os = "linux")]
+#[test]
+fn removing_the_package_keeps_quarantined_files_unless_it_is_purged() {
+    let (dir, installed) = staged();
+    let script = fs::read_to_string(installed.ancestors().nth(4).unwrap().join("DEBIAN/postrm")).unwrap();
+    let data = dir.path().join("data");
+    // Only the test's own folder, and nothing of the real system.
+    let script = script.replace("/var/lib/haltward", data.to_str().unwrap()).replace("/run/systemd", "/nonexistent");
+    let run =
+        |word: &str| assert!(Command::new("/bin/sh").args(["-c", &script, "x", word]).status().unwrap().success());
+    let held = data.join("quarantine/1/payload");
+    fs::create_dir_all(held.parent().unwrap()).unwrap();
+    fs::write(&held, "x").unwrap();
+    fs::write(data.join("history.jsonl"), "x").unwrap();
+    run("upgrade");
+    assert!(data.join("history.jsonl").exists());
+    run("remove");
+    assert!(held.exists() && !data.join("history.jsonl").exists());
+    run("purge");
+    assert!(!data.exists());
+    fs::create_dir_all(data.join("quarantine")).unwrap();
+    run("remove");
+    assert!(!data.exists(), "an empty quarantine is not worth a folder");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn staged() -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let (build, root) = (dir.path().join("build"), dir.path().join("root"));
@@ -300,12 +370,16 @@ fn staged() -> (tempfile::TempDir, std::path::PathBuf) {
     }
     let output = Command::new(build.join("haltward")).args(["--install", "--stage"]).arg(&root).output().unwrap();
     assert!(output.status.success(), "{}", text(&output));
-    let installed = root.join("Library/Application Support/Haltward/Haltward.app/Contents/MacOS/haltward");
+    let installed = root.join(if cfg!(target_os = "macos") {
+        "Library/Application Support/Haltward/Haltward.app/Contents/MacOS/haltward"
+    } else {
+        "usr/lib/haltward/haltward"
+    });
     (dir, installed)
 }
 
 /// Every shell on this computer, in real terminals. See `shell.py`.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn terminals_check_commands_before_they_run() {
     let (_dir, installed) = staged();
@@ -355,4 +429,32 @@ fn profiles_survive_being_changed() {
     // A sign-in bash with no profile yet gets one.
     assert!(shell("/bin/bash", "on").status.success());
     assert!(fs::read_to_string(home.join(".bash_profile")).unwrap().contains("haltward.bash"));
+}
+
+/// Only the files. Services and settings of the whole computer are tried by hand.
+#[cfg(windows)]
+#[test]
+fn windows_gets_everything_it_needs_and_nothing_stays_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let programs = dir.path().join("downloaded here");
+    fs::create_dir(&programs).unwrap();
+    let built = std::path::Path::new(env!("CARGO_BIN_EXE_haltward"));
+    fs::copy(built, programs.join("haltward.exe")).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_haltward-notifier"), programs.join("haltward-notifier.exe")).unwrap();
+    let (home, run) = (dir.path().join("Program Files"), programs.join("haltward.exe"));
+    let stage = |word: &str| Command::new(&run).args([word, "--stage"]).arg(&home).output().unwrap();
+    let missing = stage("--install");
+    assert!(text(&missing).contains("haltwardd.exe is missing"), "{}", text(&missing));
+
+    fs::write(programs.join("haltwardd.exe"), "guard").unwrap();
+    // Twice, as an update does.
+    for _ in 0..2 {
+        let done = stage("--install");
+        assert_eq!(done.status.code(), Some(0), "{}", text(&done));
+    }
+    for name in ["haltward.exe", "haltwardd.exe", "haltward-notifier.exe", "haltward.ico", r"shell\haltward.ps1"] {
+        assert!(home.join(name).is_file(), "{name}");
+    }
+    assert_eq!(stage("--uninstall").status.code(), Some(0));
+    assert!(!home.exists());
 }

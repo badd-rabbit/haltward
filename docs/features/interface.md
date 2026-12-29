@@ -1,6 +1,6 @@
 # Window and tray
 
-**Purpose:** see what happened and decide, without the terminal. **Status:** built for macOS. **Related:** [status](../STATUS.md), [design system](../DESIGN-SYSTEM.md), [architecture](../ARCHITECTURE.md), [quarantine](quarantine.md)
+**Purpose:** see what happened and decide, without the terminal. **Status:** built. Nobody has opened it on Windows yet. **Related:** [status](../STATUS.md), [design system](../DESIGN-SYSTEM.md), [architecture](../ARCHITECTURE.md), [quarantine](quarantine.md)
 
 **Code:** `app/src` (screens), `app/src-tauri` (go-between). **Tests:** `app/src/App.test.tsx`, `app/src/ui/ui.test.tsx`, and in the files of `app/src-tauri/src`
 
@@ -17,7 +17,7 @@
 ## How it behaves
 
 - It asks the guard every three seconds while visible, and at once when something happens. When the guard stops, the window says so and recovers by itself.
-- Turning a guard on or off, restoring a file and trusting a website open the macOS password question. Only the installed command, which only an administrator can change, runs with that password. The first install is the exception: it runs the `haltward` built next to the window.
+- Turning a guard on or off, restoring a file and trusting a website open the system's own password question, or on Windows its question for permission. Only the installed command, which only an administrator can change, runs with that password. The first install is the exception: it runs the `haltward` built next to the window.
 - The terminal check needs no password, because it changes only this person's own profile.
 - Closing the password question changes nothing and shows no error.
 - Hold buttons also work by holding Space or Enter. A screen reader or switch device can press twice within five seconds instead.
@@ -36,6 +36,6 @@ Look at every change in WebKit too, not only in a Chromium browser. An image wit
 
 ## Limits
 
-- macOS only for now. Windows and Linux come in phase 7.
+- On Windows it needs WebView2, which comes with Windows 11. The taskbar may hide the icon behind the small arrow. On Linux it needs WebKitGTK 4.1, which the package asks for.
 - macOS before version 27 may lack built-in squircles, so they are drawn. That was tested by switching them off, not on an older Mac.
 - Not tried yet: the password question on an installed copy, VoiceOver, and the menu bar menu.

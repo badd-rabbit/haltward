@@ -20,7 +20,7 @@
   "bundle": {
     "active": true,
     "targets": ["app"],
-    "icon": ["icons/icon.png", "../../crates/haltward-cli/assets/haltward.icns"],
+    "icon": ["icons/icon.png", "../../crates/haltward-cli/assets/haltward.ico", "../../crates/haltward-cli/assets/haltward.icns"],
     "category": "Utility",
     "macOS": { "minimumSystemVersion": "14.0", "signingIdentity": "-" }
   }

@@ -13,6 +13,7 @@ The analyser splits a command the way a shell would and follows text through pip
 | `reverse-shell` | Dangerous | Gives remote control |
 | `password-prompt-theft` | Dangerous | Fake password box, and the answer is sent or tested |
 | `remote-mshta` | Dangerous | Windows runs a web page as a program |
+| `remote-library` | Dangerous | Windows runs a program from elsewhere through one of its own parts |
 | `hidden-window-download-run` | Dangerous | PowerShell downloads and runs in a hidden window |
 | `download-run` | Unsure | Plain `curl … \| sh`, as real installers use |
 | `encoded-run` | Unsure | Hidden contents with no visible download |

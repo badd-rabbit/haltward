@@ -3,11 +3,10 @@
 //! account watches the folders that macOS keeps private.
 
 use notify::event::ModifyKind;
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Config, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, Metadata};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
@@ -42,14 +41,37 @@ pub struct Folders {
     burst: Option<Instant>,
     rest_until: Instant,
     /// Files already checked, and how they looked then.
-    checked: HashMap<(u64, u64), Look>,
+    checked: HashMap<Identity, Look>,
     looked: Option<Instant>,
     access: Access,
+    /// The last file handed over was just written, so it has to be read whatever it looks like.
+    must_read: bool,
 }
 
+/// Which file it is.
+type Identity = (u64, u64);
+
 /// Size and time of the last change of any kind. Programs cannot set that time themselves.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Look(u64, i64, i64);
+
+#[cfg(unix)]
+fn look_at(_: &Path, info: &Metadata) -> (Identity, Look) {
+    use std::os::unix::fs::MetadataExt;
+    ((info.dev(), info.ino()), Look(info.size(), info.ctime(), info.ctime_nsec()))
+}
+
+/// Without opening the file, Windows only tells its name and times that anyone can set. So this is only trusted
+/// for files that nobody has reported as written.
+#[cfg(windows)]
+fn look_at(path: &Path, info: &Metadata) -> (Identity, Look) {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    use std::os::windows::fs::MetadataExt;
+    let mut name = DefaultHasher::new();
+    path.hash(&mut name);
+    let look = Look(info.file_size(), info.last_write_time().cast_signed(), info.creation_time().cast_signed());
+    ((name.finish(), 0), look)
+}
 
 /// Folders that can and cannot be seen.
 #[derive(Default, Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -61,9 +83,13 @@ pub struct Access {
 impl Folders {
     pub fn new(folders: Vec<PathBuf>, ignore: Option<PathBuf>) -> notify::Result<Self> {
         let (sender, changes) = channel();
-        let watcher = notify::recommended_watcher(move |event| {
+        // Linux watches each folder on its own, so a link to a large folder would use up what it allows. A file that
+        // was only opened has not changed.
+        let config = Config::default().with_follow_symlinks(false).with_event_kinds(EventKindMask::CORE);
+        let tell = move |event| {
             let _ = sender.send(event);
-        })?;
+        };
+        let watcher = RecommendedWatcher::new(tell, config)?;
         Ok(Self {
             folders,
             ignore,
@@ -78,11 +104,28 @@ impl Folders {
             checked: HashMap::new(),
             looked: None,
             access: Access::default(),
+            must_read: false,
         })
     }
 
     pub fn access(&self) -> &Access {
         &self.access
+    }
+
+    /// True if nothing remembered about the last file may be used.
+    pub fn must_read(&self) -> bool {
+        self.must_read
+    }
+
+    /// Follows people who sign in later, or who move their folders.
+    #[cfg(windows)]
+    pub fn replace(&mut self, folders: Vec<PathBuf>) {
+        for gone in self.folders.iter().filter(|folder| !folders.contains(folder)) {
+            if self.watched.remove(gone) {
+                let _ = self.watcher.unwatch(gone);
+            }
+        }
+        self.folders = folders;
     }
 
     /// Looks at every file again, for example because a new threat list may recognise more.
@@ -116,8 +159,12 @@ impl Folders {
             if info.is_dir() {
                 let inside = fs::read_dir(&path).into_iter().flatten().flatten().map(|entry| entry.path());
                 if is_fresh { self.fresh.extend(inside) } else { self.backlog.extend(inside) }
-            } else if info.is_file() && self.is_changed(&info) {
-                return Some(path);
+            } else if info.is_file() {
+                let is_changed = self.is_changed(&path, &info);
+                self.must_read = is_fresh && cfg!(windows);
+                if is_changed || self.must_read {
+                    return Some(path);
+                }
             }
         }
         self.wait();
@@ -141,12 +188,12 @@ impl Folders {
     }
 
     /// True for a file that was not checked before in this state. Remembers it.
-    fn is_changed(&mut self, info: &Metadata) -> bool {
+    fn is_changed(&mut self, path: &Path, info: &Metadata) -> bool {
         if self.checked.len() >= MOST_REMEMBERED {
             self.checked.clear();
         }
-        let look = || Look(info.size(), info.ctime(), info.ctime_nsec());
-        self.checked.insert((info.dev(), info.ino()), look()) != Some(look())
+        let (identity, look) = look_at(path, info);
+        self.checked.insert(identity, look) != Some(look)
     }
 
     fn wait(&mut self) {
@@ -166,7 +213,8 @@ impl Folders {
             } else if !matches!(event.kind, EventKind::Remove(_) | EventKind::Access(_)) {
                 let now = Instant::now();
                 // A new mark or date on a folder says nothing about the files inside. Those report themselves.
-                let only_marks = matches!(event.kind, EventKind::Modify(ModifyKind::Metadata(_) | ModifyKind::Data(_)));
+                let only_marks = matches!(event.kind, EventKind::Modify(ModifyKind::Metadata(_) | ModifyKind::Data(_)))
+                    || (cfg!(windows) && matches!(event.kind, EventKind::Modify(ModifyKind::Any)));
                 for path in event.paths.into_iter().filter(|path| !(only_marks && path.is_dir())) {
                     self.waiting.entry(path).and_modify(|(_, last)| *last = now).or_insert((now, now));
                 }
@@ -215,6 +263,7 @@ impl Folders {
 }
 
 /// Names folders the way people know them.
+#[cfg(target_os = "macos")]
 pub fn names(folders: &[PathBuf]) -> String {
     let name =
         |path: &PathBuf| path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into());
@@ -223,7 +272,20 @@ pub fn names(folders: &[PathBuf]) -> String {
 
 /// The real location of a file, with links in its folder resolved. The file itself may be a link.
 pub fn real(path: &Path) -> Option<PathBuf> {
-    Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?))
+    Some(resolved(path.parent()?).ok()?.join(path.file_name()?))
+}
+
+/// The full path of something that exists, with every link on the way resolved.
+pub fn resolved(path: &Path) -> std::io::Result<PathBuf> {
+    let path = path.canonicalize()?;
+    // Windows adds a prefix that people never see and other programs do not always understand.
+    #[cfg(windows)]
+    if let Some(plain) = path.to_str().and_then(|path| path.strip_prefix(r"\\?\"))
+        && plain.as_bytes().get(1) == Some(&b':')
+    {
+        return Ok(plain.into());
+    }
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -248,7 +310,7 @@ mod tests {
     fn files_are_checked_again_only_when_something_changed() {
         const WAIT: Duration = Duration::from_millis(1500);
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = resolved(dir.path()).unwrap();
         let inside = root.join("inside");
         fs::create_dir(&inside).unwrap();
         fs::write(inside.join("a"), "a").unwrap();
@@ -257,8 +319,13 @@ mod tests {
         assert_eq!(found(&mut folders, WAIT, Duration::ZERO), ["a", "b"]);
 
         // The folder gets a new mark, and the system asks for a fresh look. Neither changes a file.
+        #[cfg(target_os = "macos")]
         std::process::Command::new("/usr/bin/xattr").args(["-w", "test", "x"]).arg(&inside).status().unwrap();
+        #[cfg(target_os = "linux")]
+        fs::set_permissions(&inside, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
         folders.look_everywhere();
+        #[cfg(windows)]
+        fs::File::create(inside.join("d")).and_then(|_| fs::remove_file(inside.join("d"))).unwrap();
         assert!(found(&mut folders, WAIT, Duration::ZERO).is_empty());
 
         // Same size and an old date, as malware might do. It is still noticed.
@@ -273,10 +340,28 @@ mod tests {
         assert_eq!(found(&mut folders, WAIT, Duration::ZERO), ["a", "b", "c"]);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn links_to_other_folders_are_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = resolved(dir.path()).unwrap();
+        let (watched, elsewhere) = (root.join("watched"), root.join("elsewhere"));
+        fs::create_dir(&watched).unwrap();
+        fs::create_dir(&elsewhere).unwrap();
+        fs::write(elsewhere.join("old"), "x").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, watched.join("link")).unwrap();
+        let mut folders = Folders::new(vec![watched.clone()], None).unwrap();
+        assert!(found(&mut folders, Duration::from_secs(1), Duration::ZERO).is_empty());
+        fs::write(elsewhere.join("new"), "x").unwrap();
+        fs::create_dir(watched.join("inside")).unwrap();
+        fs::write(watched.join("inside/new-inside"), "x").unwrap();
+        assert_eq!(found(&mut folders, Duration::from_secs(2), Duration::ZERO), ["new-inside"]);
+    }
+
     #[test]
     fn old_files_take_only_their_share_but_new_ones_go_first() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = resolved(dir.path()).unwrap();
         for number in 0..200 {
             fs::write(root.join(format!("old{number}")), "x").unwrap();
         }

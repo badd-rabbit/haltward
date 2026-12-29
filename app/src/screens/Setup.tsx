@@ -6,6 +6,7 @@ import { Gate } from "../ui/Gate";
 import { Icon } from "../ui/icons";
 import { type Progress, ProgressButton } from "../ui/ProgressButton";
 import { Squircle } from "../ui/Squircle";
+import { askedFor, systemOf } from "../words";
 
 /** First run: say what it does, turn it on, then help with the one question macOS asks. */
 export function Setup({ onDone }: { onDone: () => void }) {
@@ -16,7 +17,8 @@ export function Setup({ onDone }: { onDone: () => void }) {
   const [terminal, setTerminal] = useState<boolean | null | undefined>();
   const [allowLater, setAllowLater] = useState(false);
   const files = status?.guards.find((guard) => guard.name === "Files");
-  const mustAllow = files?.state === "needs_permission" || files?.state === "failed";
+  // Only macOS keeps folders private from the guard.
+  const mustAllow = systemOf(navigator.userAgent) === "mac" && (files?.state === "needs_permission" || files?.state === "failed");
   const next = !running ? "start" : mustAllow && !allowLater ? "allow" : terminal === false ? "terminal" : "done";
 
   useEffect(() => {
@@ -45,7 +47,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
       await bridge.admin({ do: "install" });
       await refresh();
     } catch (error) {
-      setProblem(isFault(error) && error.kind === "cancelled" ? "Haltward is still off. It needs your password once, to guard the whole computer." : explain(error));
+      setProblem(isFault(error) && error.kind === "cancelled" ? `Haltward is still off. It needs your ${askedFor()} once, to guard the whole computer.` : explain(error));
     }
     setProgress({ kind: "idle" });
   };

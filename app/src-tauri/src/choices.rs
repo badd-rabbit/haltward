@@ -62,7 +62,7 @@ pub fn save_choices(app: AppHandle, choices: Choices) -> Result<(), Fault> {
     }
     let text = serde_json::to_vec_pretty(&choices).map_err(|error| Fault::failed(error.to_string()))?;
     fs::write(file, text).map_err(failed)?;
-    crate::tray::set_visible(&app, choices.menu_bar);
+    crate::tray::set_visible(&app, choices.menu_bar && crate::has_icon(&app));
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.set_theme(match choices.look {
             Look::System => None,
