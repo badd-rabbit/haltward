@@ -52,7 +52,7 @@ Measured on one Mac with a release build, the full threat list and an almost emp
 
 ## On Linux
 
-`haltward --install` builds a `.deb` from the programs next to it and gives it to `apt`. So the software app or `apt remove haltward` removes it like any other. Removing stops if the DNS settings cannot be restored. Quarantined files stay unless the package is purged.
+`haltward --install` builds a `.deb` from the programs next to it and gives it to `apt`. So the software app or `apt remove haltward` removes it like any other. If another install is running, such as the system's own updates, it waits up to ten minutes for its turn. Removing stops if the DNS settings cannot be restored. Quarantined files stay unless the package is purged.
 
 The service reads each person's Downloads and Desktop itself, wherever they chose to keep them, and startup folders. It also watches `/tmp`, `/var/tmp`, `/dev/shm`, `/etc/systemd/system`, `/etc/xdg/autostart` and `/etc/cron.d`. The first line of `folders()` in `system_linux.rs` is the list.
 

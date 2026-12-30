@@ -151,9 +151,8 @@ fn install_package() -> Result<(), String> {
     let work = PathBuf::from("/run/haltward-install");
     remove(&work).and_then(|()| DirBuilder::new().mode(0o700).create(&work)).map_err(|e| e.to_string())?;
     let file = work.join("haltward.deb");
-    let result = pack(&work, &file).and_then(|()| {
-        tool("/usr/bin/apt-get", |c| c.args(["install", "-y", "--reinstall", "--allow-downgrades"]).arg(&file))
-    });
+    let result = pack(&work, &file)
+        .and_then(|()| apt(|c| c.args(["install", "-y", "--reinstall", "--allow-downgrades"]).arg(&file)));
     let _ = remove(&work);
     result
 }
@@ -186,7 +185,7 @@ pub fn install() -> Result<u8, String> {
     println!("Installing. This can take a minute.");
     install_package().map_err(|why| format!("Haltward was not installed. {why}"))?;
     if let Err(error) = wait_until_running() {
-        let undone = tool("/usr/bin/apt-get", |c| c.args(["remove", "-y", "haltward"]));
+        let undone = apt(|c| c.args(["remove", "-y", "haltward"]));
         let result =
             if undone.is_ok() { "It has been removed again." } else { "Remove it with: sudo apt remove haltward" };
         return Err(format!("Haltward was not installed: {error}. {result}"));
@@ -217,13 +216,17 @@ pub fn uninstall(choice: Option<Keep>) -> Result<u8, String> {
         let _ = Command::new("/usr/bin/sudo").args(as_person).output();
     }
     let word = if keep == Keep::Delete { "purge" } else { "remove" };
-    tool("/usr/bin/apt-get", |c| c.args([word, "-y", "haltward"]))
-        .map_err(|why| format!("Haltward was not removed. {why}"))?;
+    apt(|c| c.args([word, "-y", "haltward"])).map_err(|why| format!("Haltward was not removed. {why}"))?;
     println!("Haltward was removed.");
     if keep == Keep::Keep && held > 0 {
         println!("Quarantined files are still in {QUARANTINE}.");
     }
     Ok(0)
+}
+
+/// Only one program can install at a time, and system updates run by themselves. So wait up to ten minutes for a turn.
+fn apt(prepare: impl FnOnce(&mut Command) -> &mut Command) -> Result<(), String> {
+    tool("/usr/bin/apt-get", |c| prepare(c.args(["-o", "DPkg::Lock::Timeout=600"])))
 }
 
 /// Runs a system tool that must not ask questions. Its words are only shown when something went wrong.
