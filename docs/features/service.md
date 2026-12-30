@@ -32,7 +32,7 @@ Measured on one Mac with a release build, the full threat list and an almost emp
 - Everything is unpacked in `data/updates`, which only an administrator can open.
 - The new version's own `haltward --install --update new` runs outside the service. It copies the installed programs, replaces them and waits until the guard runs. If it does not, the copy puts itself back. Settings, history and quarantine stay either way.
 - A version is tried three times. After that `haltward status` says it is paused. `haltward update` and the button under Settings try again. They need no password, because only a newer, signed version can be installed, and they work once a minute.
-- Before the first release there is nothing to find, and it says so without calling it an error. A failed download is explained in plain words, and the exact reason goes to the service's own output.
+- If no release exists, it says so without calling it an error. A failed download is explained in plain words, and the exact reason goes to the service's own output.
 - `haltward guard updates off` stops the daily look and needs the password.
 - On Windows, open windows and notifications go on as the old version until the next sign-in.
 

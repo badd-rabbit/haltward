@@ -1,6 +1,6 @@
 # Releasing
 
-**Purpose:** signing and shipping. **Status:** built, nothing published yet. **Related:** [platforms](PLATFORMS.md), [updates](features/service.md), [plan](superpowers/plans/2026-12-30-phase-8.md), [risk checks](decisions/0002-risk-checks.md)
+**Purpose:** signing and shipping. **Status:** works. [0.1.0](https://github.com/badd-rabbit/haltward/releases/tag/v0.1.0) was published on 2026-12-30. **Related:** [platforms](PLATFORMS.md), [updates](features/service.md), [plan](superpowers/plans/2026-12-30-phase-8.md), [risk checks](decisions/0002-risk-checks.md)
 
 ## Publish a version
 
@@ -8,9 +8,7 @@
 2. Upload it and wait for CI.
 3. Ask the owner. Then push a tag, such as `v0.1.0`.
 
-`release.yml` does the rest: it builds on each system, installs, updates, breaks and removes the result for real on those throwaway computers with `scripts/release/try.sh`, signs the files, publishes them together, and then publishes the download page. If one system fails, nothing is published. Starting it by hand on GitHub does everything except publishing.
-
-After the first release, replace the build steps in the README with the commands from the download page.
+`release.yml` does the rest: it builds on each system, installs, updates, breaks and removes the result for real on those throwaway computers with `scripts/release/try.sh`, signs the files, publishes them together, and then publishes the download page. If one system fails, nothing is published. Starting it by hand on GitHub does everything except publishing, also signing the Mac apps with the real certificate.
 
 GitHub sometimes has no free Mac. Such jobs start again by themselves, see [GitHub checks](GITHUB-CHECKS.md).
 
@@ -48,7 +46,7 @@ If one is stolen, someone else could sign a harmful version. Delete the GitHub s
 1. Keep a backup of the folder with the keys, for example on a drive that stays at home.
 2. Allow each publication.
 3. Turn on two-factor login on GitHub. Whoever has that account can publish.
-4. Apply to SignPath Foundation, once there is a first release. The text is below.
+4. Apply to SignPath Foundation. The text is below.
 5. If wanted, ask abuse.ch for written permission to use their data.
 
 GitHub pauses scheduled jobs after 60 days without changes to a public repository. If the threat list stops updating, start the job again.

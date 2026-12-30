@@ -26,50 +26,26 @@ If it's only suspicious and not sure, it tells you and leaves the decision to yo
 
 ## Install on a Mac
 
-Everything happens in the terminal. There's no ready-made version to download yet, so you'll build it yourself. It's mostly waiting. You need about 6 GB of free space.
+You need macOS 14 or newer. Everything happens in the terminal. The script downloads Haltward and checks its signature before anything runs.
 
-**1. Get Apple's command line tools.** If you already have them, this just says so.
-
-```bash
-xcode-select --install
-```
-
-**2. Get Rust**, the language Haltward is written in. Accept the default choice, then open a new Terminal window.
+**1. See what it would do, without changing anything.** Press Control-C when you've seen enough.
 
 ```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+curl -fsSLO https://badd-rabbit.github.io/haltward/haltward.sh
+sh haltward.sh --try
 ```
 
-**3. Get Node**, which builds the window. Download the LTS version from [nodejs.org](https://nodejs.org) and click through the installer.
-
-**4. Download and build Haltward.**
+**2. Install it.** It asks for your Mac password, because a guard needs more access than a normal app.
 
 ```bash
-git clone https://github.com/badd-rabbit/haltward.git
-cd haltward
-cargo build --release --workspace
-(cd app && npm ci && npm run tauri build)
+sh haltward.sh --install
 ```
 
-Prefer the terminal? Skip Node and the last line. Haltward works without its window.
-
-**5. See what it would do, without changing anything.** Press Control-C when you've seen enough.
-
-```bash
-./target/release/haltward --try
-```
-
-**6. Install it.** It asks for your Mac password, because a guard needs more access than a normal app.
-
-```bash
-./target/release/haltward --install
-```
-
-**7. Click Allow, twice.** macOS asks whether Haltward may look in your Downloads folder, then your Desktop. That's how it checks new files there.
+**3. Click Allow, twice.** macOS asks whether Haltward may look in your Downloads folder, then your Desktop. That's how it checks new files there.
 
 Clicked Don't Allow by accident? Open System Settings > Privacy & Security > Files & Folders, find Haltward, and switch both folders on. Give it a minute to notice.
 
-**8. Check that it's working.** Open Haltward from Applications, or look for the little gate in your menu bar. It's shut when everything is on. In the terminal, this says the same:
+**4. Check that it's working.** Open Haltward from Applications, or look for the little gate in your menu bar. It's shut when everything is on. In the terminal, this says the same:
 
 ```bash
 haltward status
@@ -81,7 +57,7 @@ You can also try a made-up website that Haltward always blocks. The command shou
 ping -c 1 blocked.haltward.test
 ```
 
-**9. If you use the terminal, turn on the command check.** The installer offers this too. Haltward then looks at each command when you press Enter, before it runs, and stops the dangerous ones. It works in zsh, bash and fish, in every terminal window you open from then on.
+**5. If you use the terminal, turn on the command check.** The installer offers this too. Haltward then looks at each command when you press Enter, before it runs, and stops the dangerous ones. It works in zsh, bash and fish, in every terminal window you open from then on.
 
 ```bash
 haltward shell on
@@ -91,45 +67,22 @@ The notification shows up under the name "Script Editor" for now. That's normal.
 
 ## Install on Windows
 
-This was built on Windows 11. You need about 6 GB of free space.
+This was built on Windows 11, for Intel and AMD processors.
 
-**1.** Install the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) and pick "Desktop development with C++".
-
-**2.** Install Git, Rust and Node from PowerShell, then open a new window:
+**1.** Open PowerShell and see what it would do, without changing anything:
 
 ```powershell
-winget install Git.Git
-winget install Rustlang.Rustup
-winget install OpenJS.NodeJS.LTS
+irm https://badd-rabbit.github.io/haltward/haltward.ps1 -OutFile haltward.ps1
+powershell -ExecutionPolicy Bypass -File haltward.ps1 --try
 ```
 
-**3.** Download and build Haltward:
+**2.** Install it. Windows asks for your permission. The window names no maker yet, because Haltward doesn't have a Windows certificate:
 
 ```powershell
-git clone https://github.com/badd-rabbit/haltward.git
-cd haltward
-cargo build --release --workspace
-cd app
-npm.cmd ci
-npm.cmd run tauri build -- --no-bundle
-cd ..
+powershell -ExecutionPolicy Bypass -File haltward.ps1 --install
 ```
 
-Without the `app` part you get everything except the window.
-
-**4.** See what it would do, without changing anything:
-
-```powershell
-.\target\release\haltward --try
-```
-
-**5.** Install it. Windows asks for your permission:
-
-```powershell
-.\target\release\haltward --install
-```
-
-**6.** Open a new window and check that it's working. The second line should say that the name does not exist, because Haltward always blocks that made-up website:
+**3.** Open a new window and check that it's working. The second line should say that the name does not exist, because Haltward always blocks that made-up website:
 
 ```powershell
 haltward status
@@ -140,49 +93,22 @@ If you use PowerShell a lot, `haltward shell on` also checks each command before
 
 ## Install on Linux
 
-The guard needs Ubuntu, Debian or something based on them. On other kinds of Linux you get the manual checks: do steps 1 to 3, then run `cargo install --locked --path crates/haltward-cli`. You need about 6 GB of free space.
+The guard needs Ubuntu 22.04, Debian 12 or something newer based on them, with an Intel or AMD processor.
 
-**1.** Install what the build needs:
-
-```bash
-sudo apt install build-essential git curl libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-```
-
-**2.** Install Rust, then open a new terminal:
+**1.** See what it would do, without changing anything:
 
 ```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+curl -fsSLO https://badd-rabbit.github.io/haltward/haltward.sh
+sh haltward.sh --try
 ```
 
-You also need Node 22 or newer for the window. Get it from [nodejs.org](https://nodejs.org/en/download).
-
-**3.** Download Haltward:
+**2.** Install it. This makes a normal package and hands it to `apt`, so it asks for your password:
 
 ```bash
-git clone https://github.com/badd-rabbit/haltward.git
-cd haltward
+sh haltward.sh --install
 ```
 
-**4.** Build it. Without the last line you get everything except the window:
-
-```bash
-cargo build --release --workspace
-(cd app && npm ci && npm run tauri build -- --no-bundle)
-```
-
-**5.** See what it would do, without changing anything:
-
-```bash
-./target/release/haltward --try
-```
-
-**6.** Install it. This makes a normal package and hands it to `apt`, so it asks for your password:
-
-```bash
-./target/release/haltward --install
-```
-
-**7.** Check that it's working. The `ping` should fail, because Haltward always blocks that made-up website:
+**3.** Check that it's working. The `ping` should fail, because Haltward always blocks that made-up website:
 
 ```bash
 haltward status
@@ -190,6 +116,41 @@ ping -c 1 blocked.haltward.test
 ```
 
 If you use the terminal a lot, `haltward shell on` also checks each command before it runs.
+
+## Build it yourself
+
+You don't have to, but you can. It's mostly waiting, and needs about 6 GB of free space. First get the tools:
+
+- **Mac:** run `xcode-select --install`, then get [Rust](https://rustup.rs) and [Node](https://nodejs.org).
+- **Linux:** run `sudo apt install build-essential git curl libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev`, then get [Rust](https://rustup.rs) and [Node 22 or newer](https://nodejs.org/en/download).
+- **Windows:** get the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with "Desktop development with C++". Then run `winget install` for `Git.Git`, `Rustlang.Rustup` and `OpenJS.NodeJS.LTS`.
+
+Open a new terminal window. On a Mac:
+
+```bash
+git clone https://github.com/badd-rabbit/haltward.git
+cd haltward
+cargo build --release --workspace
+(cd app && npm ci && npm run tauri build)
+./target/release/haltward --install
+```
+
+On Linux, add `-- --no-bundle` after `tauri build`. On Windows:
+
+```powershell
+git clone https://github.com/badd-rabbit/haltward.git
+cd haltward
+cargo build --release --workspace
+cd app
+npm.cmd ci
+npm.cmd run tauri build -- --no-bundle
+cd ..
+.\target\release\haltward --install
+```
+
+Without the `app` part you get everything except the window. On Linux that isn't based on Ubuntu or Debian you only get the manual checks: run `cargo install --locked --path crates/haltward-cli` instead.
+
+A newer published version replaces the one you built. To keep yours, run `haltward guard updates off`.
 
 ## Everyday use
 
@@ -217,15 +178,7 @@ The window does all of this too, apart from checking a command. Anything that lo
 
 ## Updating and removing
 
-To update on a Mac, run this in the `haltward` folder:
-
-```bash
-git pull && cargo build --release --workspace && (cd app && npm ci && npm run tauri build) && ./target/release/haltward --install
-```
-
-macOS may ask you to click Allow again afterwards. On Linux the same line works with `-- --no-bundle` added after `tauri build`. On Windows, run `git pull`, then repeat step 3 from `cargo build` and step 5.
-
-Once there are ready-made versions, Haltward will look for a new one every day and install it by itself, after checking its signature. `haltward update` and the button under Settings look right away. Until then they say that no new version has been published yet. To keep a version you built yourself, run `haltward guard updates off`.
+Haltward looks for a new version every day and installs it by itself, after checking its signature. To look right away, run `haltward update` or use the button under Settings. To turn this off, run `haltward guard updates off`.
 
 To remove it from a Mac, open "Uninstall Haltward" in Applications. On Linux, use your software app or `sudo apt remove haltward`. On Windows, open Settings > Apps. `haltward --uninstall` works everywhere too. Your internet settings go back to how they were.
 
