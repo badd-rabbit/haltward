@@ -2,7 +2,7 @@
 
 **Purpose:** notice programs as they start. **Status:** done. **Related:** [status](../STATUS.md), [commands](commands.md), [risk checks](../decisions/0002-risk-checks.md)
 
-**Code and tests:** `crates/haltward-platform/src/process.rs`, `crates/haltward-platform/src/stop.rs`, `crates/haltward-platform/src/stop_windows.rs`
+**Code and tests:** `crates/haltward-platform/src/process.rs`, `crates/haltward-platform/src/starts.rs` (Windows), `crates/haltward-platform/src/stop.rs`, `crates/haltward-platform/src/stop_windows.rs`
 
 The first look covers programs that were already running, so nothing hides by starting before Haltward. After that it looks for new program numbers and reads details only for those: on macOS by listing them every 25 ms, on Linux by following the [newest number](../decisions/0002-risk-checks.md) every 15 ms. On Windows the system [reports each new program](../decisions/0002-risk-checks.md) with its full command. A new program first shows its parent's arguments, so each one is rechecked for a second.
 

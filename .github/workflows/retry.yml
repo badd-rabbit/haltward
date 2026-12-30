@@ -1,0 +1,22 @@
+name: Try again
+# GitHub is often short of Macs, and then cancels a job that never started. This starts such jobs again.
+on:
+  workflow_run:
+    workflows: [CI, Release, Threat list]
+    types: [completed]
+permissions:
+  actions: write
+  checks: read
+  contents: read
+jobs:
+  retry:
+    # Five attempts are more than an hour of waiting for a Mac.
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/retry.sh ${{ github.event.workflow_run.id }}

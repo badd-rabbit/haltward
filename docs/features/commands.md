@@ -2,7 +2,7 @@
 
 **Purpose:** decide whether a terminal command is harmful. **Status:** done. **Related:** [status](../STATUS.md), [processes](processes.md), [shell add-on](shell-addon.md)
 
-**Code:** `crates/haltward-engine/src/command.rs`, `shell.rs`. **Tests:** `crates/haltward-engine/tests/commands.rs`
+**Code:** `crates/haltward-engine/src/command.rs`, `shell.rs`. **Tests:** `crates/haltward-engine/tests/commands.rs`, `crates/haltward-engine/tests/windows_commands.rs`
 
 The analyser splits a command the way a shell would and follows text through pipes, variables, files and nested commands. It never runs anything. That is how it tells `curl x | sh` from a commit message that mentions it.
 

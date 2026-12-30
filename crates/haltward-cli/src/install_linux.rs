@@ -122,7 +122,7 @@ fn pack(work: &Path, file: &Path) -> Result<(), String> {
     remove(&root).map_err(|e| e.to_string())
 }
 
-/// For releases: makes the file that people can open with a double click.
+/// Writes the package without installing it, for people who install packages their own way.
 pub fn package(file: &Path) -> Result<u8, String> {
     if !Path::new("/usr/bin/dpkg-deb").exists() {
         return Err(NO_PACKAGES.into());

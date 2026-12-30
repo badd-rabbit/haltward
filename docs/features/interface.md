@@ -1,6 +1,6 @@
 # Window and tray
 
-**Purpose:** see what happened and decide, without the terminal. **Status:** built. Nobody has opened it on Windows yet. **Related:** [status](../STATUS.md), [design system](../DESIGN-SYSTEM.md), [architecture](../ARCHITECTURE.md), [quarantine](quarantine.md)
+**Purpose:** see what happened and decide, without the terminal. **Status:** built, and opened on macOS and Windows. **Related:** [status](../STATUS.md), [design system](../DESIGN-SYSTEM.md), [architecture](../ARCHITECTURE.md), [quarantine](quarantine.md)
 
 **Code:** `app/src` (screens), `app/src-tauri` (go-between). **Tests:** `app/src/App.test.tsx`, `app/src/ui/ui.test.tsx`, and in the files of `app/src-tauri/src`
 

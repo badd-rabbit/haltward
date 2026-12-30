@@ -1,6 +1,6 @@
 # 0002: Risk checks
 
-**Purpose:** what we learned before building. **Status:** complete on macOS; PowerShell waits for phase 7. **Related:** [status](../STATUS.md), [platforms](../PLATFORMS.md). Code is in [spikes](../../spikes/README.md).
+**Purpose:** what we learned before building. **Status:** complete. Squircles in the Windows and Linux webviews were not measured. **Related:** [status](../STATUS.md), [platforms](../PLATFORMS.md). Code is in [spikes](../../spikes/README.md).
 
 Measured 2026-12-27 on an Apple silicon Mac running macOS 27.3, with unoptimised builds.
 

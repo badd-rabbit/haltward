@@ -1,6 +1,6 @@
 # Quarantine
 
-**Purpose:** hold dangerous files safely. **Status:** done. On macOS and Linux untried as root. **Related:** [status](../STATUS.md), [files](files.md), [service](service.md)
+**Purpose:** hold dangerous files safely. **Status:** done. Locking files away was tried on installed copies on macOS and Linux. Restoring there is untried. **Related:** [status](../STATUS.md), [files](files.md), [service](service.md)
 
 **Code and tests:** `crates/haltwardd/src/quarantine.rs`, `crates/haltwardd/src/quarantine_unix.rs`, `crates/haltwardd/src/quarantine_windows.rs`
 

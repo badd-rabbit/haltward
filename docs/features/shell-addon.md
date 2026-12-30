@@ -1,6 +1,6 @@
 # Shell add-on
 
-**Purpose:** check typed or pasted commands before they run. **Status:** done for zsh, bash and fish on macOS. **Related:** [status](../STATUS.md), [commands](commands.md), [terminal app](cli.md), [risk checks](../decisions/0002-risk-checks.md)
+**Purpose:** check typed or pasted commands before they run. **Status:** done for zsh, bash and fish on macOS and Linux. Windows PowerShell 5.1 was tried by typing. **Related:** [status](../STATUS.md), [commands](commands.md), [terminal app](cli.md), [risk checks](../decisions/0002-risk-checks.md)
 
 **Code:** `shell/` (one script per shell), `crates/haltward-cli/src/shell.rs` (on and off), `check_entered` in `main.rs`. **Tests:** `crates/haltward-cli/tests/shell.py` drives real terminals and runs as part of `cargo test`
 

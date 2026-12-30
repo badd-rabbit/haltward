@@ -211,7 +211,7 @@ These need the background guard:
 | `haltward quarantine` | List locked-away files. Add `restore NUMBER` or `delete NUMBER` |
 | `haltward links allow example.com` | Stop blocking a website |
 | `haltward shell on` | Check commands before they run. `off` stops that |
-| `haltward guard links off` | Pause link checking. `on` brings it back. Also works for `files` and `commands` |
+| `haltward guard links off` | Pause link checking. `on` brings it back. Also works for `files`, `commands` and `updates` |
 
 The window does all of this too, apart from checking a command. Anything that lowers the background guard asks for your password, or on Windows for your permission.
 

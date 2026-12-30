@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Fails when a docs link is broken, a feature is missing from STATUS.md,
-a page cannot be reached from AGENTS.md, or the version numbers differ."""
+"""Fails when a docs link is broken, a feature is missing from STATUS.md, a page cannot be reached
+from AGENTS.md, a page names a file that does not exist, STRUCTURE.md leaves out a file of the code,
+a plan or decision is missing from the map in AGENTS.md, or the version numbers differ."""
 import re
 import sys
 from pathlib import Path
@@ -14,6 +15,10 @@ VERSIONS = {
     "app/src-tauri/tauri.conf.json": r'"version": "(.*)"',
     "app/package.json": r'"version": "(.*)"',
 }
+# Files that belong in STRUCTURE.md. Every crate has the ordinary ones, so those are left out.
+OWNED = ["crates/*/src/*.rs", "app/src-tauri/src/*.rs", "scripts/*.*", "scripts/release/*", ".github/workflows/*"]
+ORDINARY = {"lib.rs", "main.rs"}
+NAMED = re.compile(r"`([\w./-]+\.(?:rs|sh|py|yml|tsx?|css|ps1|swift|toml|yar|pub|url))`")
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 
 
@@ -45,6 +50,22 @@ def main():
     for page in pages:
         if "docs" in page.relative_to(ROOT).parts and page.resolve() not in reached:
             problems.append(f"{page.relative_to(ROOT)}: cannot be reached from AGENTS.md")
+    # Plans and the design record what was intended on their day, so they may name files that are gone.
+    files = {p.name for p in ROOT.rglob("*") if p.is_file() and not SKIP & set(p.relative_to(ROOT).parts)}
+    for page in pages:
+        if "superpowers" not in page.parts:
+            for name in NAMED.findall(page.read_text(encoding="utf-8")):
+                if Path(name).name not in files:
+                    problems.append(f"{page.relative_to(ROOT)}: names {name}, which does not exist")
+    structure = (ROOT / "docs/STRUCTURE.md").read_text(encoding="utf-8")
+    for file in sorted({p for pattern in OWNED for p in ROOT.glob(pattern)}):
+        if file.name not in ORDINARY and f"{file.name}`" not in structure:
+            problems.append(f"docs/STRUCTURE.md: leaves out {file.relative_to(ROOT)}")
+    mapped = {path for _, path in links(ROOT / "AGENTS.md")}
+    for folder in ("docs/decisions", "docs/superpowers"):
+        for page in sorted((ROOT / folder).rglob("*.md")):
+            if page.resolve() not in mapped:
+                problems.append(f"AGENTS.md: does not link {page.relative_to(ROOT)}")
     versions = {}
     for file, pattern in VERSIONS.items():
         if (ROOT / file).exists():

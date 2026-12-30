@@ -12,7 +12,7 @@
 
 After the first release, replace the build steps in the README with the commands from the download page.
 
-GitHub sometimes has no free Mac. The job then fails with "not acquired by Runner". Start the failed jobs again.
+GitHub sometimes has no free Mac. Such jobs start again by themselves, see [GitHub checks](GITHUB-CHECKS.md).
 
 ## Files
 

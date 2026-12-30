@@ -1,6 +1,6 @@
 # Background service
 
-**Purpose:** guard the computer all the time. **Status:** used on one Mac and one Ubuntu computer. On Windows it was installed and removed once, by a test. **Related:** [status](../STATUS.md), [architecture](../ARCHITECTURE.md), [processes](processes.md), [quarantine](quarantine.md)
+**Purpose:** guard the computer all the time. **Status:** used on one Mac and one Ubuntu computer. On Windows it is installed on one laptop, and has hardly been used there. **Related:** [status](../STATUS.md), [architecture](../ARCHITECTURE.md), [processes](processes.md), [quarantine](quarantine.md)
 
 **Code:** `crates/haltwardd`, `crates/haltward-cli/src/install.rs` with `install_macos.rs`, `install_linux.rs` and `install_windows.rs`, `crates/haltward-cli/src/service.rs`. **Tests:** `crates/haltwardd/tests/service.rs`, `crates/haltwardd/tests/service_windows.rs`, `crates/haltward-cli/tests/cli.rs`
 

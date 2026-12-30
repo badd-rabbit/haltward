@@ -11,7 +11,7 @@ jobs:
     # A Mac, so the list is also checked against a Mac's own programs.
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: cargo build --release --locked -p haltward-pack

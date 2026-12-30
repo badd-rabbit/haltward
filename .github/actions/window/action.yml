@@ -1,0 +1,32 @@
+name: Check the window
+description: Types, tests and build of the window. Shared, so macOS can run it on the same computer as the other checks.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+    - run: npm ci
+      shell: bash
+      working-directory: app
+    - run: npm run check
+      shell: bash
+      working-directory: app
+    - run: npm test
+      shell: bash
+      working-directory: app
+    - run: npm run build
+      shell: bash
+      working-directory: app
+    - run: cargo fmt --check
+      shell: bash
+      working-directory: app/src-tauri
+    - run: cargo clippy --all-targets --locked -- -D warnings
+      shell: bash
+      working-directory: app/src-tauri
+    - run: cargo test --locked
+      shell: bash
+      working-directory: app/src-tauri

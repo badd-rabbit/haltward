@@ -32,6 +32,8 @@ Checked on 2026-12-27. A source is left out unless republishing is clearly allow
 - Rules their author scores below 75, and rules that match any known harmless file.
 - Fingerprints noted as outdated or vulnerable rather than malicious.
 
+If GitHub has no free Mac, that day's list is missed and [tried again](GITHUB-CHECKS.md). Installed copies keep the one they have.
+
 The build fails if a source shrinks too much or an important website would be blocked.
 
 First build: 375,516 websites, 1,016 fingerprints, 3,357 rules, 4.7 MB. No rule matched 3,708 harmless files. Most rules and fingerprints concern Windows malware, and fresh malware is usually missing.
