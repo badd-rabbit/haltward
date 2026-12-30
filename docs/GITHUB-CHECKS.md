@@ -1,6 +1,6 @@
 # GitHub checks
 
-**Purpose:** what runs on GitHub, and what to do when it is red. **Status:** works. The automatic retry and the shared Mac are built, and untried on GitHub. **Related:** [releasing](RELEASING.md), [threat data](THREAT-DATA.md), [status](STATUS.md)
+**Purpose:** what runs on GitHub, and what to do when it is red. **Status:** works. On 2026-12-30 the retry started a release test again that had no Mac, and it then passed. A second retry in a row is untried. **Related:** [releasing](RELEASING.md), [threat data](THREAT-DATA.md), [status](STATUS.md)
 
 **Code:** `.github/workflows`, `.github/actions/window/action.yml`, `scripts/retry.sh`, `scripts/check_docs.py`, `scripts/release/try.sh`
 
@@ -41,6 +41,7 @@ Of 17 finished runs, 11 were red. A missing Mac touched 9 of them, and was the o
 | The script looked for the program `false` and got the shell's own | Release on macOS and Linux, `80518eb` | Test script | `4980d8e` |
 | macOS reported old files late, and the test counted them as new | CI, `80518eb` | Test. The cause is the likely one, not proven | `4980d8e` |
 | Haltward gave up while another program was installing something, so the old version did not come back | Release on Linux, `4980d8e` | Bug in Haltward | It waits up to ten minutes for its turn, `327b0f9` |
+| The first signing with the real certificate, on macOS 26, said "no identity found". The script never added its temporary keychain to the ones macOS searches | Release on macOS, the first `v0.1.0`. Nothing was published | Release script. The cause is the likely one: the old script works on macOS 27 | `scripts/release/macos.sh` adds it. It worked on macOS 27, and is untried on 26 |
 
 GitHub also warned that the actions in use were made for an old version of Node. They were updated on the same day.
 

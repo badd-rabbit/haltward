@@ -40,6 +40,13 @@ if [ -n "$p12" ]; then
   (umask 077 && printf %s "$p12" | base64 -D > "$work/sign.p12")
   security import "$work/sign.p12" -k "$keychain" -P "$password" -T /usr/bin/codesign >/dev/null
   security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$keychain" >/dev/null
+  # macOS 26 only finds a certificate in keychains it searches. Deleting the keychain takes it off this list again.
+  searched=()
+  while IFS= read -r line; do
+    line=${line#*\"}
+    searched+=("${line%\"}")
+  done < <(security list-keychains -d user)
+  security list-keychains -d user -s ${searched[@]+"${searched[@]}"} "$keychain"
   for app in "$programs/Parts/Haltward Guard.app" "$programs/Parts/Haltward.app" "$programs/Haltward.app"; do
     codesign --force --deep --keychain "$keychain" --sign Haltward "$app"
     codesign --verify --strict --deep "$app"
