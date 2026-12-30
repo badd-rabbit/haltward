@@ -7,7 +7,7 @@ use crate::links::Links;
 use crate::quarantine::{Quarantine, open_path, private_folder};
 use crate::seen::{Key, Seen};
 use crate::threats::{Source, Threats};
-use crate::updates::{Channel, Updates};
+use crate::updates::{Channel, Found, Updates};
 use crate::{lock, messages, seen, server, system, updates};
 use haltward_engine::{Checker, DomainList, Engine, Report, Verdict, analyze_command, analyze_program};
 use haltward_ipc::{Event, Guard, GuardState, Request, Response, Status, Switch};
@@ -293,10 +293,13 @@ impl Service {
             },
             Request::Update => match self.updates.as_ref().map(Updates::update_now) {
                 None => Response::Error("This copy of Haltward cannot update itself.".into()),
-                Some(Ok(Some(version))) => Response::Done(format!(
+                Some(Ok(Found::Installing(version))) => Response::Done(format!(
                     "Haltward {version} is being installed. The guard is back in about a minute."
                 )),
-                Some(Ok(None)) => Response::Done("You already have the newest version.".into()),
+                Some(Ok(Found::NothingNewer)) => Response::Done("You already have the newest version.".into()),
+                Some(Ok(Found::NothingYet)) => {
+                    Response::Done("No new version has been published yet. You don't need to do anything.".into())
+                }
                 Some(Err(error)) => Response::Error(format!("Haltward was not updated: {error}")),
             },
             Request::AllowSite { site } => {

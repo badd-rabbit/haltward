@@ -73,16 +73,43 @@ fn curl() -> PathBuf {
     crate::system::tool("curl.exe")
 }
 
+/// Why a download did not work, in words for people.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FetchError {
+    /// The website answered that there is no such file.
+    Missing,
+    Failed,
+}
+
+impl From<FetchError> for String {
+    fn from(error: FetchError) -> Self {
+        match error {
+            FetchError::Missing => "the download is not there. Try again later.",
+            FetchError::Failed => "the download did not work. Check your internet connection and try again.",
+        }
+        .into()
+    }
+}
+
 /// Only fetches. The signature, not the connection, decides whether the file is trusted.
-pub fn fetch(link: &str, to: &Path, most: u64) -> Result<(), String> {
+pub fn fetch(link: &str, to: &Path, most: u64) -> Result<(), FetchError> {
     let output = Command::new(curl())
         .args(["-q", "--proto", if link.starts_with("http://127.0.0.1:") { "=http" } else { "=https" }, "-fsSL"])
-        .args(["--user-agent", "haltward", "--max-time", "900", "--max-filesize", &most.to_string(), "-o"])
+        .args(["--user-agent", "haltward", "--max-time", "900", "--max-filesize", &most.to_string()])
+        .args(["--write-out", "%{http_code}", "-o"])
         .arg(to)
         .arg(link)
         .output()
-        .map_err(|e| e.to_string())?;
-    if output.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&output.stderr).trim().into()) }
+        .map_err(|error| {
+            eprintln!("{link}: {error}");
+            FetchError::Failed
+        })?;
+    if output.status.success() {
+        return Ok(());
+    }
+    // The exact reason is for the log. It means nothing to most people.
+    eprintln!("{link}: {}", String::from_utf8_lossy(&output.stderr).trim());
+    Err(if output.stdout == b"404" { FetchError::Missing } else { FetchError::Failed })
 }
 
 /// Everything the built-in checks and a threat list recognise in files.
@@ -239,7 +266,7 @@ pub mod tests {
     fn pack(number: u64, site: &str) -> Pack {
         Pack { number, sites: site.into(), fingerprints: "ab".repeat(32), ..Pack::default() }
     }
-    /// Serves each answer once, in order.
+    /// Serves each answer once, in order. An empty one means that there is no such file.
     pub fn website(answers: Vec<Vec<u8>>) -> String {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let link = format!("http://{}/threats.pack", listener.local_addr().unwrap());
@@ -247,7 +274,8 @@ pub mod tests {
             for body in answers {
                 let (mut stream, _) = listener.accept().unwrap();
                 let _ = stream.read(&mut [0; 2048]).unwrap();
-                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len())
+                let state = if body.is_empty() { "404 Not Found" } else { "200 OK" };
+                write!(stream, "HTTP/1.1 {state}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len())
                     .unwrap();
                 stream.write_all(&body).unwrap();
             }
@@ -280,7 +308,8 @@ pub mod tests {
         assert!(threats.blocks("first.test") && !threats.blocks("older.test") && !threats.blocks("forged.test"));
         threats.update(&link).unwrap();
         assert!(threats.blocks("second.test") && !threats.blocks("first.test"));
-        assert!(threats.update(&link).is_err(), "the website is gone");
+        let gone = threats.update(&link).unwrap_err();
+        assert!(gone.contains("internet connection") && !gone.contains("curl"), "{gone}");
         assert!(threats.blocks("second.test"));
         let kept = haltward_pack::open(&fs::read(&threats.downloaded).unwrap(), &threats.source.key).unwrap();
         assert_eq!(kept.number, 11);

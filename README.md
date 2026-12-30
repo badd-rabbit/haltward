@@ -225,7 +225,7 @@ git pull && cargo build --release --workspace && (cd app && npm ci && npm run ta
 
 macOS may ask you to click Allow again afterwards. On Linux the same line works with `-- --no-bundle` added after `tauri build`. On Windows, run `git pull`, then repeat step 3 from `cargo build` and step 5.
 
-Once there are ready-made versions, Haltward will look for a new one every day and install it by itself, after checking its signature. `haltward update` and the button under Settings look right away. Until then they say that no update could be found. To keep a version you built yourself, run `haltward guard updates off`.
+Once there are ready-made versions, Haltward will look for a new one every day and install it by itself, after checking its signature. `haltward update` and the button under Settings look right away. Until then they say that no new version has been published yet. To keep a version you built yourself, run `haltward guard updates off`.
 
 To remove it from a Mac, open "Uninstall Haltward" in Applications. On Linux, use your software app or `sudo apt remove haltward`. On Windows, open Settings > Apps. `haltward --uninstall` works everywhere too. Your internet settings go back to how they were.
 

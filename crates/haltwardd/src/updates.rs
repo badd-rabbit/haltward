@@ -4,7 +4,7 @@
 //! signature is checked before anything in it is used. The new version's own installer does the work, outside this
 //! service, because it has to stop it. If that fails, it puts the old programs back.
 
-use crate::threats::fetch;
+use crate::threats::{FetchError, fetch};
 use crate::{lock, system};
 use haltward_ipc::{Guard, GuardState};
 use haltward_pack::{Archive, Release, open_release, parse_key};
@@ -60,6 +60,17 @@ impl Channel {
     }
 }
 
+/// What looking for a new version led to.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Found {
+    /// Nothing was ever published.
+    NothingYet,
+    /// Nothing newer than this one, or one that was given up.
+    NothingNewer,
+    /// This version is being installed.
+    Installing(String),
+}
+
 /// Outlives the restart that comes with an update.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 struct Tried {
@@ -97,7 +108,7 @@ impl Updates {
     }
 
     /// Starts installing a newer version, if there is one, and says which.
-    pub fn update(&self) -> Result<Option<String>, String> {
+    pub fn update(&self) -> Result<Found, String> {
         let mut asked = lock(&self.asked);
         let result = self.look(false);
         *asked = Some(Instant::now());
@@ -105,7 +116,7 @@ impl Updates {
     }
 
     /// For someone who does not want to wait. Anyone on this computer may ask, so asking often costs nothing.
-    pub fn update_now(&self) -> Result<Option<String>, String> {
+    pub fn update_now(&self) -> Result<Found, String> {
         let mut asked = lock(&self.asked);
         if asked.is_some_and(|when| when.elapsed() < ASK_AGAIN) {
             return Err("it just looked for a new version. Try again in a minute.".into());
@@ -115,14 +126,17 @@ impl Updates {
         result
     }
 
-    fn look(&self, insist: bool) -> Result<Option<String>, String> {
+    fn look(&self, insist: bool) -> Result<Found, String> {
         // Leaves nothing from last time, such as a copy of the previous version.
         for old in ["new", "before", RELEASE, "archive.part"] {
             remove(&self.folder.join(old)).map_err(|e| e.to_string())?;
         }
         fs::create_dir_all(&self.folder).map_err(|e| e.to_string())?;
         let signed = self.folder.join(RELEASE);
-        fetch(&format!("{}{RELEASE}", self.channel.link), &signed, LARGEST_RELEASE)?;
+        match fetch(&format!("{}{RELEASE}", self.channel.link), &signed, LARGEST_RELEASE) {
+            Err(FetchError::Missing) => return Ok(Found::NothingYet),
+            result => result?,
+        }
         let bytes = fs::read(&signed).map_err(|e| e.to_string())?;
         let release = open_release(&bytes, &self.channel.key).map_err(|e| match e {
             haltward_pack::PackError::NotAPack => "what was found is not a new version.".into(),
@@ -130,16 +144,16 @@ impl Updates {
         })?;
         let _ = remove(&signed);
         if !release.is_newer_than(self.channel.version) {
-            return Ok(None);
+            return Ok(Found::NothingNewer);
         }
         let times = Some(&*lock(&self.tried)).filter(|tried| tried.version == release.version).map_or(0, |t| t.times);
         if times >= MOST_TRIES && !insist {
-            return Ok(None);
+            return Ok(Found::NothingNewer);
         }
         let installer = self.prepare(&release)?;
         self.remember(Tried { version: release.version.clone(), times: times + 1 })?;
         (self.channel.launch)(&installer).map_err(|e| e.to_string())?;
-        Ok(Some(release.version))
+        Ok(Found::Installing(release.version))
     }
 
     /// Downloads and unpacks. Everything stays in a folder that only an administrator can open.
@@ -214,7 +228,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (release, archive) = made("0.2.0", INSTALLER);
         let updates = updates(dir.path(), vec![release, archive]);
-        assert_eq!(updates.update(), Ok(Some("0.2.0".into())));
+        assert_eq!(updates.update(), Ok(Found::Installing("0.2.0".into())));
         assert!(dir.path().join("updates/new/started").exists());
         assert!(!dir.path().join("updates/archive.part").exists());
         assert!(updates.update_now().unwrap_err().contains("in a minute"));
@@ -241,9 +255,20 @@ mod tests {
         for version in ["0.1.0", "0.0.9"] {
             let dir = tempfile::tempdir().unwrap();
             let (release, archive) = made(version, INSTALLER);
-            assert_eq!(updates(dir.path(), vec![release, archive]).update(), Ok(None));
+            assert_eq!(updates(dir.path(), vec![release, archive]).update(), Ok(Found::NothingNewer));
             assert!(!dir.path().join("updates/new").exists());
         }
+    }
+
+    #[test]
+    fn before_the_first_release_nobody_sees_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(updates(dir.path(), vec![vec![]]).update_now(), Ok(Found::NothingYet));
+        // A release that lacks its archive is a real problem, and so is having no internet.
+        let (release, _) = made("0.2.0", INSTALLER);
+        assert!(updates(dir.path(), vec![release, vec![]]).update_now().is_err());
+        let error = updates(dir.path(), vec![]).update_now().unwrap_err();
+        assert!(error.contains("internet connection") && !error.contains("curl"), "{error}");
     }
 
     #[test]
@@ -254,12 +279,13 @@ mod tests {
             // Each time the service starts anew, still the old version.
             let updates = updates(dir.path(), vec![release, archive]);
             assert_eq!(updates.status(true).state == GuardState::Paused, time == 3);
-            assert_eq!(updates.update(), Ok((time < 3).then(|| "0.2.0".into())), "{time}");
+            let expected = if time < 3 { Found::Installing("0.2.0".into()) } else { Found::NothingNewer };
+            assert_eq!(updates.update(), Ok(expected), "{time}");
         }
         let (release, archive) = made("0.2.0", INSTALLER);
-        assert_eq!(updates(dir.path(), vec![release, archive]).update_now(), Ok(Some("0.2.0".into())));
+        assert_eq!(updates(dir.path(), vec![release, archive]).update_now(), Ok(Found::Installing("0.2.0".into())));
         let (release, archive) = made("0.3.0", INSTALLER);
-        assert_eq!(updates(dir.path(), vec![release, archive]).update(), Ok(Some("0.3.0".into())));
+        assert_eq!(updates(dir.path(), vec![release, archive]).update(), Ok(Found::Installing("0.3.0".into())));
     }
 
     #[test]
